@@ -230,7 +230,10 @@ void CoverCache::workerLoop()
     }
 }
 
-bool CoverCache::defaultDownload(const std::string& url, const std::string& localPath)
+namespace {
+
+// One GET, written to a file. The fallback below calls it twice.
+bool downloadToFile(const std::string& url, const std::string& localPath)
 {
     CURL* curl = curl_easy_init();
     if (curl == nullptr)
@@ -278,6 +281,25 @@ bool CoverCache::defaultDownload(const std::string& url, const std::string& loca
     // decode the big picture when the cover scrolls in.
     covertexture::ensureSmall(localPath);
     return true;
+}
+
+}  // namespace
+
+bool CoverCache::defaultDownload(const std::string& url, const std::string& localPath)
+{
+    if (downloadToFile(url, localPath))
+        return true;
+
+    // YouTube does not keep a maxres picture for every video, but the hq one is
+    // always there, so the note still gets a cover.
+    const std::string marker = "/maxresdefault.jpg";
+    const size_t at = url.find(marker);
+    if (at == std::string::npos || url.find("img.youtube.com/") == std::string::npos)
+        return false;
+
+    const std::string smaller = url.substr(0, at) + "/hqdefault.jpg";
+    MA_LOG("cover: no maxres picture, trying %s", smaller.c_str());
+    return downloadToFile(smaller, localPath);
 }
 
 void CoverCache::clear()
