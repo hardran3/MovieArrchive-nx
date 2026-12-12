@@ -349,6 +349,34 @@ void LibraryActivity::showMode(bool home)
     MA_LOG("activity: %s", home ? "home shelves" : "all movies");
 }
 
+void LibraryActivity::focusFirstCover(const std::shared_ptr<LoadState>& state, int attempt)
+{
+    if (state == nullptr || state->cancelled)
+        return;
+
+    brls::View* target = state->homeMode ? static_cast<brls::View*>(state->homeGrid)
+                                         : static_cast<brls::View*>(state->grid);
+    const bool hasContent = state->homeMode
+        ? (state->homeSource != nullptr && state->homeSource->shelfCount() > 0)
+        : (state->library != nullptr);
+
+    if (target != nullptr && hasContent) {
+        brls::Application::giveFocus(target);
+        MA_LOG("activity: focus on the %s, attempt %d", state->homeMode ? "shelves" : "grid",
+            attempt + 1);
+    }
+
+    // The cells arrive with the first layout, so try again on the next frames.
+    if (attempt >= 4)
+        return;
+
+    std::weak_ptr<LoadState> weak = state;
+    brls::sync([weak, attempt]() {
+        if (auto locked = weak.lock())
+            LibraryActivity::focusFirstCover(locked, attempt + 1);
+    });
+}
+
 void LibraryActivity::refreshHome(const std::shared_ptr<LoadState>& state)
 {
     if (state->cancelled || state->homeSource == nullptr)
@@ -380,7 +408,7 @@ void LibraryActivity::refreshHome(const std::shared_ptr<LoadState>& state)
     if (!state->focusGiven && state->homeMode && state->homeGrid != nullptr
         && state->homeSource->shelfCount() > 0) {
         state->focusGiven = true;
-        brls::Application::giveFocus(state->homeGrid);
+        LibraryActivity::focusFirstCover(state, 0);
     }
 
     MA_LOG("home: %zu shelves from %zu movies, bucket %lld", state->homeSource->shelfCount(),
@@ -473,7 +501,7 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
     if (!state->focusGiven && !state->homeMode && state->grid != nullptr
         && state->source->movieCount() > 0) {
         state->focusGiven = true;
-        brls::Application::giveFocus(state->grid);
+        LibraryActivity::focusFirstCover(state, 0);
     }
 
     if (state->genreLabel)

@@ -564,6 +564,14 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade.
 5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
 
+### Focus and the shelf title (2026-12-12, second round)
+
+Two faults came from the scrolling frame, not from the shelves:
+
+1. **The title of the focused shelf stayed above the screen.** `ScrollingFrame::updateScrolling` centred the *small view* with the focus, which on Home is a cover, not the shelf. The cover is 174 tall inside a shelf of 232, so centring the cover pushed the 28 points of title above the top edge. The frame now climbs from the focused view up to the row that is a direct child of its content view, and scrolls to that. On Home that row is the whole shelf, so the title stays in view; on All Movies it is the same row as before.
+   `switch/patches/borealis-scrolling-frame-focus-row.patch`.
+2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
+
 ### Borealis patch for the shelf title (2026-12-12)
 
 A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.

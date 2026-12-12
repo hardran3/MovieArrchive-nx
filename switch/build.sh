@@ -32,6 +32,10 @@ apply_patch library/borealis patches/borealis-recycler-row-scroll.patch \
     library/borealis/library/lib/views/recycler.cpp \
     'if (targetIndex >= 0 && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))'
 
+apply_patch library/borealis patches/borealis-scrolling-frame-focus-row.patch \
+    library/borealis/library/lib/views/scrolling_frame.cpp \
+    '    View* row = getDefaultFocus();'
+
 podman run --rm --userns=keep-id -v "$PWD:/work" -w /work "$IMG" bash -lc '
     # main.cpp prints the build time in the log at start; rebuild it every time
     # so that stamp always names this build.

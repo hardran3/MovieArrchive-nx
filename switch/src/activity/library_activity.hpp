@@ -73,6 +73,10 @@ private:
 
     static void refreshGrid(const std::shared_ptr<LoadState>& state);
     static void refreshHome(const std::shared_ptr<LoadState>& state);
+    // Puts the focus on the first cover, and asks again for a few frames: the
+    // scrolling frame makes its cells in its first layout, one frame after the
+    // data arrives, and a focus on cells that do not exist yet goes nowhere.
+    static void focusFirstCover(const std::shared_ptr<LoadState>& state, int attempt);
 
     std::shared_ptr<LoadState> state_;
     std::thread worker_;

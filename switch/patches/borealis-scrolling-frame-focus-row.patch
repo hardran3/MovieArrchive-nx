@@ -1,0 +1,27 @@
+--- a/library/lib/views/scrolling_frame.cpp
++++ b/library/lib/views/scrolling_frame.cpp
+@@ -534,16 +534,15 @@
+     if (!this->contentView)
+         return false;
+ 
+-    View* focusedView = getDefaultFocus();
+-    float localY      = focusedView ? focusedView->getLocalY() : 0.0f;
+-    float itemHeight  = focusedView ? focusedView->getHeight() : 0.0f;
+-    View* parent      = focusedView ? focusedView->getParent() : nullptr;
++    // Scroll to the row the focus is in, not to the small view inside it. A home
++    // shelf carries its title on top of its covers, and scrolling to the cover
++    // alone left that title above the top of the screen.
++    View* row = getDefaultFocus();
++    while (row != nullptr && row->getParent() != nullptr && row->getParent() != this->contentView)
++        row = row->getParent();
+ 
+-    while (parent && dynamic_cast<ScrollingFrame*>(parent->getParent()) == nullptr)
+-    {
+-        localY += parent->getLocalY();
+-        parent = parent->getParent();
+-    }
++    float localY     = row != nullptr ? row->getLocalY() : 0.0f;
++    float itemHeight = row != nullptr ? row->getHeight() : 0.0f;
+ 
+     int currentSelectionMiddleOnScreen = localY + itemHeight / 2;
+     float newScroll                    = anchor == ScrollAnchor::TOP
