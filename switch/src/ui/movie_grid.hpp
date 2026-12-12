@@ -1,0 +1,90 @@
+#pragma once
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <borealis.hpp>
+
+#include "core/library_model.hpp"
+#include "core/movie.hpp"
+#include "core/social_stats.hpp"
+
+namespace moviearchive {
+
+// Covers are drawn in their own 2:3 shape (163x245), so a row is 313 points
+// high and two full rows fit under the header of a 720 point screen.
+constexpr int kColumns = 7;
+constexpr float kCoverWidth = 163.0f;
+constexpr float kCoverHeight = 245.0f;
+constexpr float kRowHeight = 313.0f;
+
+// One cover with its title, year, likes and zap total.
+class MovieTile : public brls::Box {
+public:
+    MovieTile();
+    ~MovieTile() override;
+
+    void setMovie(const Movie& movie, const SocialCount& stats);
+    void prepareForReuse();
+    void setCoverPath(const std::string& path);
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height,
+        brls::Style style, brls::FrameContext* ctx) override;
+
+private:
+    struct Token {
+        std::atomic<bool> alive{true};
+        MovieTile* owner = nullptr;
+    };
+
+    void loadCover(const std::string& url, const std::shared_ptr<Token>& token);
+    void applyCoverTexture();
+
+    Movie movie_;
+    std::string shownTitle_, shownMeta_, shownStats_;  // text already laid out
+    std::string coverPath_;   // file of the cover, empty when there is none
+    int coverTexture_ = 0;    // what the image shows now
+    brls::Image* image_ = nullptr;
+    brls::Box* badge_ = nullptr;
+    brls::Label* title_ = nullptr;
+    brls::Label* meta_ = nullptr;
+    brls::Label* stats_ = nullptr;
+    std::shared_ptr<Token> token_;
+};
+
+// One row of the grid. Recycled by the RecyclerFrame like any other cell.
+class MovieRow : public brls::RecyclerCell {
+public:
+    MovieRow();
+
+    void setMovies(const std::vector<Movie>& movies, size_t start,
+        const std::map<std::string, SocialCount>& stats);
+    void prepareForReuse() override;
+    brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
+
+private:
+    std::vector<MovieTile*> tiles_;
+};
+
+class MovieGridDataSource : public brls::RecyclerDataSource {
+public:
+    void setMovies(const std::vector<const Movie*>& movies);
+    void setStats(const std::map<std::string, SocialCount>& stats);
+
+    int numberOfRows(brls::RecyclerFrame* recycler, int section) override;
+    brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;
+    float heightForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;
+
+private:
+    // Prepares the covers of one row, so they are ready before the scroll gets
+    // there.
+    void prefetchRow(int row);
+
+    std::vector<Movie> movies_;
+    std::map<std::string, SocialCount> stats_;
+};
+
+}  // namespace moviearchive

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds and runs the host tests for the ported logic (no Switch needed).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+BUN=${FREEBUFF_BUN:-bun}
+mkdir -p build
+
+python3 gen_fixtures.py
+"$BUN" gen_reference.ts
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
+    -o build/parser_test parser_test.cpp \
+    ../src/core/movie_parser.cpp ../src/core/bech32.cpp ../src/core/library_model.cpp \
+    ../src/core/social_stats.cpp ../src/nostr/nip01.cpp ../src/nostr/ws_handshake.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
+    -o build/library_cache_test library_cache_test.cpp \
+    ../src/core/library_cache.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
+    -o build/youtube_test youtube_test.cpp \
+    ../src/youtube/player_response.cpp
+
+./build/parser_test
+./build/library_cache_test
+./build/youtube_test

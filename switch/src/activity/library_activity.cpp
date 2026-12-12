@@ -1,0 +1,466 @@
+#include "activity/library_activity.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <exception>
+#include <thread>
+
+#include "core/bech32.hpp"
+#include "core/log.hpp"
+#include "media/cover_cache.hpp"
+#include "nostr/defaults.hpp"
+#include "ui/movie_grid.hpp"
+
+namespace moviearchive {
+namespace {
+
+const char* sortLabel(SortOption option)
+{
+    switch (option) {
+    case SortOption::Alphabetical:
+        return "A-Z";
+    case SortOption::ReleaseYear:
+        return "Year";
+    case SortOption::Likes:
+        return "Likes";
+    case SortOption::Zaps:
+        return "Zaps";
+    case SortOption::UploadDate:
+    default:
+        return "Latest";
+    }
+}
+
+// A since query cannot see edits, deletes or notes that reached a relay late,
+// so now and then we ask for everything again.
+constexpr int64_t kFullRefreshSeconds = 7 * 24 * 3600;
+
+// Holding up or down moves one row each 260 ms. A row needs about 120 ms of
+// work for its seven covers, and the pictures are sent to the graphics chip a
+// few at a time, so this keeps the grid close to the pictures.
+constexpr int kScrollRepeatTrigger = 700;   // ms before the first repeat
+constexpr int kScrollRepeatInterval = 260;  // ms between repeats
+
+// A header pill: a Kenney button icon and a text. It does not take the focus,
+// so the grid keeps it; X and Y open the same lists, and a touch taps the pill.
+brls::Box* makeHintButton(const char* iconName, const std::string& text,
+    brls::Label** labelOut, std::function<void()> onClick)
+{
+    auto* box = new brls::Box(brls::Axis::ROW);
+    box->setAlignItems(brls::AlignItems::CENTER);
+    box->setPadding(6.0f, 14.0f, 6.0f, 10.0f);
+    box->setCornerRadius(8.0f);
+    box->setBackgroundColor(nvgRGBA(255, 255, 255, 26));
+    box->setMarginRight(12.0f);
+
+    auto* icon = new brls::Image();
+    icon->setImageFromFile(std::string(BRLS_RESOURCES) + "hints/" + iconName + ".png");
+    icon->setWidth(24.0f);
+    icon->setHeight(24.0f);
+    icon->setScalingType(brls::ImageScalingType::FIT);
+    icon->setMarginRight(8.0f);
+    box->addView(icon);
+
+    auto* label = new brls::Label();
+    label->setText(text);
+    label->setFontSize(15.0f);
+    box->addView(label);
+    if (labelOut != nullptr)
+        *labelOut = label;
+
+    box->addGestureRecognizer(new brls::TapGestureRecognizer(box, std::move(onClick)));
+    return box;
+}
+
+const std::vector<SortOption>& sortOptions()
+{
+    static const std::vector<SortOption> options = {
+        SortOption::UploadDate,
+        SortOption::Alphabetical,
+        SortOption::ReleaseYear,
+        SortOption::Likes,
+        SortOption::Zaps,
+    };
+    return options;
+}
+
+}  // namespace
+
+LibraryActivity::LibraryActivity() { MA_LOG("activity: library created"); }
+
+LibraryActivity::~LibraryActivity()
+{
+    if (state_) {
+        state_->cancelled = true;
+        state_->status = nullptr;
+        state_->genreLabel = nullptr;
+        state_->sortLabel = nullptr;
+        state_->grid = nullptr;
+        state_->source = nullptr;
+    }
+    // Let the worker finish before the app shuts the sockets down. A thread
+    // still inside a TLS read at that point crashes the app.
+    if (worker_.joinable()) {
+        for (int i = 0; i < 30 && state_ && !state_->finished.load(); i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+        if (!state_ || state_->finished.load()) {
+            worker_.join();
+            MA_LOG("activity: library destroyed, worker joined");
+        } else {
+            worker_.detach();
+            MA_LOG("activity: library destroyed, worker still busy, detached");
+        }
+    } else {
+        MA_LOG("activity: library destroyed");
+    }
+}
+
+void LibraryActivity::willAppear(bool resetState)
+{
+    brls::Application::setRepeatTiming(kScrollRepeatTrigger, kScrollRepeatInterval);
+    brls::Activity::willAppear(resetState);
+}
+
+void LibraryActivity::onResume()
+{
+    // Back from the player: scroll slowly again.
+    brls::Application::setRepeatTiming(kScrollRepeatTrigger, kScrollRepeatInterval);
+}
+
+brls::View* LibraryActivity::createContentView()
+{
+    MA_STEP("activity: create content view");
+
+    auto* root = new brls::Box(brls::Axis::COLUMN);
+    root->setGrow(1.0f);
+
+    state_ = std::make_shared<LoadState>();
+
+    CoverCache::instance().configure("sdmc:/switch/MovieArchive/covers");
+
+    createHeader(root);
+
+    auto* grid = new brls::RecyclerFrame();
+    grid->setGrow(1.0f);
+    grid->setPadding(8.0f, 14.0f, 18.0f, 14.0f);
+    grid->estimatedRowHeight = kRowHeight;
+    grid->registerCell("MovieRow", []() { return new MovieRow(); });
+
+    auto* source = new MovieGridDataSource();
+    grid->setDataSource(source, true);
+    root->addView(grid);
+
+    state_->grid = grid;
+    state_->source = source;
+
+    // X picks the genre and Y the sort order. The header buttons stay for
+    // touch, but they do not take the focus, so UP never leaves the grid.
+    root->registerAction("Genre", brls::BUTTON_X, [this](brls::View*) {
+        openGenreDropdown();
+        return true;
+    });
+    root->registerAction("Sort", brls::BUTTON_Y, [this](brls::View*) {
+        openSortDropdown();
+        return true;
+    });
+
+    // The card first, so the grid is usable before any relay answers.
+    loadCachedLibrary();
+    startLoad();
+    return root;
+}
+
+void LibraryActivity::createHeader(brls::Box* root)
+{
+    auto* bar = new brls::Box(brls::Axis::ROW);
+    bar->setAlignItems(brls::AlignItems::CENTER);
+    bar->setPadding(14.0f, 20.0f, 10.0f, 20.0f);
+
+    auto* title = new brls::Label();
+    title->setText("Movie Archive");
+    title->setFontSize(26.0f);
+    bar->addView(title);
+
+    auto* status = new brls::Label();
+    status->setText("Loading...");
+    status->setFontSize(16.0f);
+    status->setTextColor(nvgRGBA(170, 170, 178, 255));
+    status->setMarginLeft(16.0f);
+    bar->addView(status);
+    state_->status = status;
+
+    auto* spacer = new brls::Box(brls::Axis::ROW);
+    spacer->setGrow(1.0f);
+    bar->addView(spacer);
+
+    brls::Label* genreLabel = nullptr;
+    bar->addView(makeHintButton("switch_button_x", "Genre: All", &genreLabel,
+        [this]() { openGenreDropdown(); }));
+    state_->genreLabel = genreLabel;
+
+    brls::Label* sortLabel = nullptr;
+    bar->addView(makeHintButton("switch_button_y", "Sort: Latest", &sortLabel,
+        [this]() { openSortDropdown(); }));
+    state_->sortLabel = sortLabel;
+
+    root->addView(bar);
+}
+
+void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
+{
+    if (state->cancelled || state->source == nullptr)
+        return;
+
+    MA_STEP("grid: refresh");
+    std::vector<const Movie*> filtered;
+    if (state->library)
+        filtered = filterAndSort(state->library->movies, state->filter);
+
+    state->source->setMovies(filtered);
+    if (state->grid)
+        state->grid->reloadData();
+
+    MA_LOG("grid: %zu movies shown (genre %s, sort %s, library %zu)", filtered.size(),
+        state->filter.genre.c_str(), sortLabel(state->filter.sort),
+        state->library ? state->library->movies.size() : 0U);
+
+    if (state->status)
+        state->status->setText(std::to_string(filtered.size()) + " movies");
+    if (state->genreLabel)
+        state->genreLabel->setText("Genre: " + state->filter.genre);
+    if (state->sortLabel)
+        state->sortLabel->setText(std::string("Sort: ") + sortLabel(state->filter.sort));
+}
+
+void LibraryActivity::openGenreDropdown()
+{
+    if (state_ == nullptr || state_->library == nullptr)
+        return;
+
+    std::vector<std::string> values{"All"};
+    for (const auto& genre : collectGenres(state_->library->movies, 4))
+        values.push_back(genre);
+
+    int selected = 0;
+    for (size_t i = 0; i < values.size(); i++) {
+        if (values[i] == state_->filter.genre)
+            selected = static_cast<int>(i);
+    }
+
+    const std::shared_ptr<LoadState> state = state_;
+    auto* dropdown = new brls::Dropdown("Genre", values, [state, values](int index) {
+        if (index < 0 || index >= static_cast<int>(values.size()))
+            return;
+        state->filter.genre = values[static_cast<size_t>(index)];
+        LibraryActivity::refreshGrid(state);
+    }, selected);
+
+    // The list is normal speed; the slow repeat is only for the cover grid.
+    // Coming back from the list, onResume() sets the grid speed again.
+    brls::Application::setRepeatTiming(250, 100);
+    brls::Application::pushActivity(new brls::Activity(dropdown));
+}
+
+void LibraryActivity::openSortDropdown()
+{
+    if (state_ == nullptr)
+        return;
+
+    std::vector<std::string> values;
+    for (const auto& option : sortOptions())
+        values.push_back(sortLabel(option));
+
+    int selected = 0;
+    for (size_t i = 0; i < sortOptions().size(); i++) {
+        if (sortOptions()[i] == state_->filter.sort)
+            selected = static_cast<int>(i);
+    }
+
+    const std::shared_ptr<LoadState> state = state_;
+    auto* dropdown = new brls::Dropdown("Sort by", values, [state](int index) {
+        const auto& options = sortOptions();
+        if (index < 0 || index >= static_cast<int>(options.size()))
+            return;
+        state->filter.sort = options[static_cast<size_t>(index)];
+        LibraryActivity::refreshGrid(state);
+    }, selected);
+
+    // See openGenreDropdown: the grid speed is not for this list.
+    brls::Application::setRepeatTiming(250, 100);
+    brls::Application::pushActivity(new brls::Activity(dropdown));
+}
+
+void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
+{
+    MA_STEP("worker: pubkeys");
+    std::vector<std::string> pubkeys;
+    for (const auto& npub : nostr::defaultNpubs()) {
+        const auto hex = npubToHex(npub);
+        if (hex.has_value())
+            pubkeys.push_back(*hex);
+    }
+    MA_LOG("worker: %zu curator keys", pubkeys.size());
+
+    nostr::FetchOptions options;
+    options.relay.ioTimeoutMs = 500;
+    options.pageIdleTimeoutMs = 8000;
+    options.isCancelled = [state]() { return state->cancelled.load(); };
+    options.log = [state](const std::string& line) {
+        MA_LOG("nostr: %s", line.c_str());
+        if (state->cancelled)
+            return;
+        brls::sync([state, line]() {
+            if (state->cancelled || state->status == nullptr)
+                return;
+            state->status->setText(line);
+        });
+    };
+
+    nostr::NostrService service;
+
+    // Only ask for notes newer than the cache, unless the cache is old.
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const bool fullRefresh = state->cached.newestNote == 0 || state->cached.savedAt == 0
+        || now - state->cached.savedAt > kFullRefreshSeconds;
+    const int64_t since = fullRefresh ? 0 : state->cached.newestNote;
+
+    MA_LOG("library: %s, cache saved %s, asking since %lld",
+        fullRefresh ? "full refresh" : "new notes only",
+        librarycache::describeAge(state->cached.savedAt, now).c_str(), static_cast<long long>(since));
+
+    MA_STEP("worker: library fetch");
+    const nostr::Library fetched = service.fetchLibrary(pubkeys, since, options);
+    MA_LOG("library: %zu notes from the network, %zu profiles, %zu curators", fetched.movies.size(),
+        fetched.profiles.size(), pubkeys.size());
+    if (state->cancelled)
+        return;
+
+    // Merge, so a start that brings four notes keeps the other 525.
+    librarycache::Snapshot snapshot;
+    snapshot.movies = fetched.movies;
+    snapshot.profiles = fetched.profiles;
+    if (fullRefresh) {
+        snapshot.newestNote = librarycache::newestCreatedAt(snapshot.movies);
+    } else {
+        librarycache::merge(state->cached, snapshot);
+    }
+    snapshot.savedAt = static_cast<int64_t>(std::time(nullptr));
+    state->cached = snapshot;
+
+    if (librarycache::save(librarycache::defaultPath(), snapshot))
+        MA_LOG("cache: saved %zu movies, newest note %s, updated now", snapshot.movies.size(),
+            librarycache::describeAge(snapshot.newestNote, snapshot.savedAt).c_str());
+    else
+        MA_LOG("cache: cannot write %s", librarycache::defaultPath());
+
+    auto library = std::make_shared<nostr::Library>();
+    library->movies = snapshot.movies;
+    library->profiles = snapshot.profiles;
+
+    MA_STEP("worker: post library");
+    brls::sync([state, library]() {
+        if (state->cancelled)
+            return;
+        state->library = library;
+        LibraryActivity::refreshGrid(state);
+    });
+
+    std::vector<std::string> ids;
+    ids.reserve(library->movies.size());
+    for (const auto& movie : library->movies)
+        ids.push_back(movie.id);
+    if (ids.empty())
+        return;
+
+    MA_LOG("social: asking for %zu ids", ids.size());
+    MA_STEP("worker: social fetch");
+    nostr::FetchOptions socialOptions = options;
+    socialOptions.pageIdleTimeoutMs = 4000;
+    const auto stats = service.fetchSocialStats(ids, socialOptions);
+    MA_LOG("social: %zu movies have interactions", stats.size());
+    if (state->cancelled)
+        return;
+
+    // Keep the counts for the next start.
+    for (auto& movie : snapshot.movies) {
+        const auto entry = stats.find(movie.id);
+        if (entry == stats.end())
+            continue;
+        movie.likes = entry->second.likes;
+        movie.zapAmount = entry->second.zaps;
+    }
+    snapshot.savedAt = static_cast<int64_t>(std::time(nullptr));
+    state->cached = snapshot;
+    if (librarycache::save(librarycache::defaultPath(), snapshot))
+        MA_LOG("cache: saved social counts for %zu movies", snapshot.movies.size());
+
+    MA_STEP("worker: post stats");
+    brls::sync([state, stats]() {
+        if (state->cancelled)
+            return;
+        state->stats = stats;
+        if (state->source)
+            state->source->setStats(stats);
+        LibraryActivity::refreshGrid(state);
+    });
+
+    MA_STEP("worker: done");
+    MA_LOG("worker: finished");
+}
+
+void LibraryActivity::loadCachedLibrary()
+{
+    librarycache::Snapshot snapshot;
+    if (!librarycache::load(librarycache::defaultPath(), snapshot)) {
+        MA_LOG("cache: no usable library at %s", librarycache::defaultPath());
+        return;
+    }
+
+    auto library = std::make_shared<nostr::Library>();
+    library->movies = snapshot.movies;
+    library->profiles = snapshot.profiles;
+
+    state_->library = library;
+    state_->cached = snapshot;
+
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    MA_LOG("cache: loaded %zu movies, saved %s, newest note %s", snapshot.movies.size(),
+        librarycache::describeAge(snapshot.savedAt, now).c_str(),
+        librarycache::describeAge(snapshot.newestNote, now).c_str());
+
+    refreshGrid(state_);
+}
+
+void LibraryActivity::startLoad()
+{
+    const std::shared_ptr<LoadState> state = state_;
+
+    if (librarycache::offlineMode()) {
+        MA_LOG("worker: %s exists, cache only", librarycache::offlineFlagPath());
+        if (state->status != nullptr)
+            state->status->setText("Offline: cached library");
+        return;
+    }
+
+    MA_STEP("activity: start worker thread");
+    MA_LOG("worker: starting");
+    try {
+        worker_ = std::thread([state]() {
+            MA_STEP("worker: start");
+            try {
+                LibraryActivity::runWorker(state);
+            } catch (const std::exception& error) {
+                MA_LOG("worker: exception at step [%s]: %s", logCurrentStep(), error.what());
+            } catch (...) {
+                MA_LOG("worker: unknown exception at step [%s]", logCurrentStep());
+            }
+            state->finished = true;
+        });
+    } catch (const std::exception& error) {
+        MA_LOG("worker: cannot start a thread: %s", error.what());
+    }
+}
+
+}  // namespace moviearchive

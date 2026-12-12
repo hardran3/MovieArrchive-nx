@@ -1,0 +1,24 @@
+# Chat attachments and tool state
+.cloud-attachments/
+.freebuff/
+
+# Build output
+switch/build_switch/
+switch/build/
+
+# Dependencies, all cloned by switch/build-mpv.sh or CMake
+switch/library/borealis/
+switch/third_party/mpv/
+switch/third_party/libuam/
+switch/third_party/mpv-build/
+switch/third_party/mpv-install/
+switch/third_party/*.log
+
+# Web app output (movie-archive/.gitignore also covers these)
+movie-archive/node_modules/
+movie-archive/dist/
+
+# Never commit logs or keys
+*.log
+.env
+.env.*

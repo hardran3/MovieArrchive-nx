@@ -1,0 +1,178 @@
+#include "activity/player_activity.hpp"
+
+#include <borealis/platforms/switch/switch_video.hpp>
+
+#include <deko3d.h>
+
+#include <atomic>
+
+#include "core/log.hpp"
+#include "media/mpv_player.hpp"
+#include "ui/player_overlay.hpp"
+
+namespace moviearchive {
+namespace {
+
+// mpv draws into the framebuffer of this frame, before nanovg draws the UI.
+// The view only decides when mpv may write, so it paints nothing itself.
+class VideoView : public brls::View {
+public:
+    VideoView(MpvPlayer* player, PlayerOverlay* overlay)
+        : player_(player), overlay_(overlay)
+    {
+        setGrow(1.0f);
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+        brls::FrameContext* ctx) override
+    {
+        (void)vg;
+        (void)x;
+        (void)y;
+        (void)style;
+        (void)ctx;
+
+        if (player_ == nullptr)
+            return;
+
+        // Starts mpv once a YouTube link is resolved. It never waits: the
+        // answer comes from a worker thread.
+        player_->tick();
+
+        if (!player_->running()) {
+            // No picture yet; the overlay still has the state to show.
+            if (overlay_ != nullptr)
+                overlay_->refresh();
+            return;
+        }
+
+        // Layout units are points of a 1280 wide screen; the framebuffer is
+        // larger when docked, so mpv needs points * windowScale pixels.
+        const float scale = brls::Application::windowScale;
+        const int frameWidth = static_cast<int>(width * scale);
+        const int frameHeight = static_cast<int>(height * scale);
+
+        if (draws_++ == 0)
+            MA_LOG("video: first draw, view %.0fx%.0f points, scale %.2f, frame %dx%d", width,
+                height, scale, frameWidth, frameHeight);
+
+        if (video_ == nullptr)
+            video_ = dynamic_cast<brls::SwitchVideoContext*>(
+                brls::Application::getPlatform()->getVideoContext());
+        if (video_ == nullptr)
+            return;
+
+        // mpv runs on its own queue. It waits for a fence that the borealis
+        // queue signals after the clear of this frame, so the order is clear,
+        // video, UI. A waitIdle() here stalls the queue and loses the video.
+        player_->render(video_, frameWidth, frameHeight);
+
+        // The overlay is drawn after this view, so its new text shows at once.
+        if (overlay_ != nullptr)
+            overlay_->refresh();
+    }
+
+private:
+    MpvPlayer* player_ = nullptr;
+    PlayerOverlay* overlay_ = nullptr;
+    brls::SwitchVideoContext* video_ = nullptr;
+    int draws_ = 0;
+};
+
+}  // namespace
+
+struct PlayerActivity::State {
+    Movie movie;
+    MpvPlayer player;
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
+};
+
+PlayerActivity::PlayerActivity(Movie movie)
+    : state_(std::make_shared<State>())
+{
+    state_->movie = std::move(movie);
+}
+
+PlayerActivity::~PlayerActivity()
+{
+    state_->alive->store(false);
+    state_->player.stop();
+    MA_LOG("player: closed");
+}
+
+brls::View* PlayerActivity::createContentView()
+{
+    const std::shared_ptr<State> state = state_;
+    const Movie& movie = state->movie;
+
+    // Transparent on purpose: the video is already in the framebuffer and
+    // nanovg draws after it, so any filled box here would hide the video.
+    auto* root = new brls::Box(brls::Axis::COLUMN);
+    root->setGrow(1.0f);
+    root->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
+
+    auto* overlay = new PlayerOverlay(&state->player, movie);
+    auto* video = new VideoView(&state->player, overlay);
+
+    // The video fills the screen; the overlay floats above it.
+    root->addView(video);
+    root->addView(overlay);
+
+    if (movie.isYouTube && !movie.youtubeId.empty())
+        state->player.startYouTube(movie.youtubeId);
+    else if (!state->player.start(movie.videoUrl))
+        MA_LOG("player: cannot start: %s", state->player.error().c_str());
+
+    // Every button shows the overlay again and restarts its hide timer.
+    root->registerAction("Play/Pause", brls::BUTTON_A, [state, overlay](brls::View*) {
+        state->player.togglePause();
+        overlay->poke();
+        return true;
+    });
+    root->registerAction("Back", brls::BUTTON_B, [](brls::View*) {
+        brls::Application::popActivity();
+        return true;
+    });
+    // The seek buttons repeat while held (last argument), so a long press
+    // scrubs the bar. overlay->seekBy() moves the bar at once and pokes.
+    root->registerAction("Back 10 s", brls::BUTTON_LEFT, [overlay](brls::View*) {
+        overlay->seekBy(-10.0);
+        return true;
+    }, false, true);
+    root->registerAction("Forward 10 s", brls::BUTTON_RIGHT, [overlay](brls::View*) {
+        overlay->seekBy(10.0);
+        return true;
+    }, false, true);
+    root->registerAction("Back 60 s", brls::BUTTON_LB, [overlay](brls::View*) {
+        overlay->seekBy(-60.0);
+        return true;
+    }, false, true);
+    root->registerAction("Forward 60 s", brls::BUTTON_RB, [overlay](brls::View*) {
+        overlay->seekBy(60.0);
+        return true;
+    }, false, true);
+
+    root->setFocusable(true);
+    // borealis fills the focused view with brls/highlight/background. The root
+    // covers the whole screen, so that fill would hide the video: nanovg draws
+    // it after mpv has written the frame.
+    root->setHideHighlight(true);
+    rootView_ = root;
+
+    MA_LOG("player: opening '%s' %s", movie.title.c_str(), movie.videoUrl.c_str());
+    return root;
+}
+
+void PlayerActivity::onContentAvailable()
+{
+    // The library slows the held-button repeat down for its cover grid. Fast
+    // seeking with left and right needs the normal speed back.
+    brls::Application::setRepeatTiming(250, 100);
+
+    // Without this the old grid keeps the focus and stays usable under the video.
+    if (rootView_ != nullptr)
+        brls::Application::giveFocus(rootView_);
+    MA_LOG("player: focus given to the player view");
+}
+
+}  // namespace moviearchive

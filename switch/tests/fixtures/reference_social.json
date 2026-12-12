@@ -1,0 +1,62 @@
+[
+ {
+  "index": 0,
+  "invoice": "lnbc2500u1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq",
+  "sats": 250000
+ },
+ {
+  "index": 1,
+  "invoice": "lnbc10m1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq",
+  "sats": 1000000
+ },
+ {
+  "index": 2,
+  "invoice": "lnbc1000m1pvjluez",
+  "sats": 100000000
+ },
+ {
+  "index": 3,
+  "invoice": "lnbc100n1pvjluez",
+  "sats": 10
+ },
+ {
+  "index": 4,
+  "invoice": "lnbc1n1pvjluez",
+  "sats": 0
+ },
+ {
+  "index": 5,
+  "invoice": "lnbc10p1pvjluez",
+  "sats": 0
+ },
+ {
+  "index": 6,
+  "invoice": "lnbc10001pvjluez",
+  "sats": 1
+ },
+ {
+  "index": 7,
+  "invoice": "lnbc1pvjluez",
+  "sats": 0
+ },
+ {
+  "index": 8,
+  "invoice": "lnbcnotanumber1pvjluez",
+  "sats": 0
+ },
+ {
+  "index": 9,
+  "invoice": "LNBC10U1PVJLUEZ",
+  "sats": 0
+ },
+ {
+  "index": 10,
+  "invoice": "lnbc",
+  "sats": 0
+ },
+ {
+  "index": 11,
+  "invoice": "",
+  "sats": 0
+ }
+]

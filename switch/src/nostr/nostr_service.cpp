@@ -1,0 +1,279 @@
+#include "nostr/nostr_service.hpp"
+
+#include <json.hpp>
+
+#include <algorithm>
+#include <set>
+
+#include "core/movie_parser.hpp"
+#include "nostr/defaults.hpp"
+#include "nostr/nip01.hpp"
+
+namespace moviearchive::nostr {
+namespace {
+
+void logLine(const FetchOptions& options, const std::string& text)
+{
+    if (options.log)
+        options.log(text);
+}
+
+// The screen can go away at any time. Stop fetching as soon as it does, so no
+// thread is left using sockets while the app shuts them down.
+bool stopped(const FetchOptions& options)
+{
+    return options.isCancelled && options.isCancelled();
+}
+
+// One connect, one REQ, read until EOSE or silence. Returns the notes it saw.
+std::vector<NostrEvent> collectFromRelay(const std::string& relayUrl, const Filter& filter,
+    const FetchOptions& options, const std::string& subId, bool& alive)
+{
+    std::vector<NostrEvent> events;
+    alive = false;
+
+    if (stopped(options))
+        return events;
+
+    RelayClient client;
+    if (!client.connect(relayUrl, options.relay)) {
+        logLine(options, relayUrl + ": " + client.lastError());
+        return events;
+    }
+    alive = true;
+
+    if (!client.sendText(buildReq(subId, filter))) {
+        logLine(options, relayUrl + ": cannot send REQ");
+        client.close();
+        return events;
+    }
+
+    bool eose = false;
+    int idleMs = 0;
+    while (!eose && alive && idleMs < options.pageIdleTimeoutMs && !stopped(options)) {
+        bool sawFrame = false;
+        alive = client.poll(100, [&](const std::string& text) {
+            sawFrame = true;
+            const Frame frame = parseFrame(text);
+            if (frame.type == FrameType::Event) {
+                events.push_back(frame.event);
+            } else if (frame.type == FrameType::EndOfStoredEvents) {
+                eose = true;
+            } else if (frame.type == FrameType::Closed) {
+                logLine(options, relayUrl + ": subscription closed: " + frame.message);
+                eose = true;
+            } else if (frame.type == FrameType::Notice) {
+                logLine(options, relayUrl + ": notice: " + frame.message);
+            }
+        });
+        idleMs = sawFrame ? 0 : idleMs + 100;
+    }
+
+    client.sendText(buildClose(subId));
+    client.close();
+    return events;
+}
+
+}  // namespace
+
+std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const FetchOptions& options)
+{
+    std::vector<NostrEvent> collected;
+    std::set<std::string> seenIds;
+
+    const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
+    for (const auto& relayUrl : relays) {
+        if (stopped(options))
+            break;
+        bool alive = true;
+        const std::vector<NostrEvent> events = collectFromRelay(relayUrl, filter, options, "q", alive);
+        for (const auto& event : events) {
+            if (seenIds.insert(event.id).second)
+                collected.push_back(event);
+        }
+        logLine(options, relayUrl + ": " + std::to_string(events.size()) + " replies");
+    }
+    return collected;
+}
+
+std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vector<std::string>& eventIds,
+    const FetchOptions& options, int batchSize)
+{
+    std::map<std::string, SocialCount> counts;
+    if (eventIds.empty() || batchSize <= 0)
+        return counts;
+
+    std::vector<NostrEvent> interactions;
+    size_t batchIndex = 0;
+
+    for (size_t start = 0; start < eventIds.size(); start += static_cast<size_t>(batchSize)) {
+        if (stopped(options)) {
+            logLine(options, "social: stopped after " + std::to_string(batchIndex) + " batches");
+            break;
+        }
+        const size_t end = std::min(eventIds.size(), start + static_cast<size_t>(batchSize));
+        Filter filter;
+        filter.kinds = {7, 9735};
+        filter.eventIds.assign(eventIds.begin() + static_cast<long>(start), eventIds.begin() + static_cast<long>(end));
+
+        const std::vector<NostrEvent> events = fetchByFilter(filter, options);
+        interactions.insert(interactions.end(), events.begin(), events.end());
+        logLine(options, "social batch " + std::to_string(batchIndex++) + ": " + std::to_string(events.size())
+                + " interactions");
+    }
+
+    return summarizeInteractions(interactions);
+}
+
+std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>& authors,
+    const std::vector<int>& kinds, int64_t since, const FetchOptions& options)
+{
+    std::vector<NostrEvent> collected;
+    std::set<std::string> seenIds;
+
+    const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
+
+    for (const auto& relayUrl : relays) {
+        if (stopped(options))
+            break;
+        RelayClient client;
+        if (!client.connect(relayUrl, options.relay)) {
+            logLine(options, relayUrl + ": " + client.lastError());
+            continue;
+        }
+        logLine(options, relayUrl + ": connected");
+
+        int64_t until = 0;
+        int page = 0;
+        size_t totalForRelay = 0;
+
+        while (page < options.maxPages && !stopped(options)) {
+            Filter filter;
+            filter.kinds = kinds;
+            filter.authors = authors;
+            filter.limit = options.pageSize;
+            if (since > 0)
+                filter.since = since;
+            if (until > 0)
+                filter.until = until;
+
+            const std::string subId = "mv" + std::to_string(page);
+            if (!client.sendText(buildReq(subId, filter))) {
+                logLine(options, relayUrl + ": cannot send REQ");
+                break;
+            }
+
+            std::vector<NostrEvent> pageEvents;
+            bool eose = false;
+            bool alive = true;
+            int idleMs = 0;
+
+            while (!eose && alive && idleMs < options.pageIdleTimeoutMs) {
+                bool sawFrame = false;
+                alive = client.poll(100, [&](const std::string& text) {
+                    sawFrame = true;
+                    const Frame frame = parseFrame(text);
+                    if (frame.type == FrameType::Event) {
+                        pageEvents.push_back(frame.event);
+                    } else if (frame.type == FrameType::EndOfStoredEvents) {
+                        eose = true;
+                    } else if (frame.type == FrameType::Closed) {
+                        logLine(options, relayUrl + ": subscription closed: " + frame.message);
+                        eose = true;
+                    } else if (frame.type == FrameType::Notice) {
+                        logLine(options, relayUrl + ": notice: " + frame.message);
+                    }
+                });
+                idleMs = sawFrame ? 0 : idleMs + 100;
+            }
+
+            client.sendText(buildClose(subId));
+
+            for (auto& event : pageEvents) {
+                if (seenIds.insert(event.id).second) {
+                    collected.push_back(std::move(event));
+                    totalForRelay++;
+                }
+            }
+
+            logLine(options, relayUrl + ": page " + std::to_string(page) + ", "
+                    + std::to_string(pageEvents.size()) + " notes, " + (eose ? "EOSE" : "timeout"));
+
+            if (!alive) {
+                logLine(options, relayUrl + ": " + client.lastError());
+                break;
+            }
+            if (!eose || pageEvents.empty() || static_cast<int>(pageEvents.size()) < options.pageSize)
+                break;
+
+            int64_t oldest = pageEvents.front().created_at;
+            for (const auto& event : pageEvents)
+                oldest = std::min(oldest, event.created_at);
+            if (oldest <= 0 || (until > 0 && oldest >= until))
+                break;
+            until = oldest;
+            page++;
+        }
+
+        logLine(options, relayUrl + ": " + std::to_string(totalForRelay) + " new notes");
+        client.close();
+    }
+
+    std::sort(collected.begin(), collected.end(), [](const NostrEvent& a, const NostrEvent& b) {
+        return a.created_at > b.created_at;
+    });
+    return collected;
+}
+
+Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since,
+    const FetchOptions& options)
+{
+    Library library;
+    if (curatorPubkeys.empty()) {
+        logLine(options, "no curators configured");
+        return library;
+    }
+
+    const std::vector<NostrEvent> events = fetchNotes(curatorPubkeys, {1, 0}, since, options);
+
+    for (const auto& event : events) {
+        if (event.kind == 0) {
+            library.profiles[event.pubkey] = event.content;
+            continue;
+        }
+        if (event.kind != 1)
+            continue;
+
+        std::optional<Movie> movie = parseMovieNote(event);
+        if (movie.has_value())
+            library.movies.push_back(std::move(*movie));
+    }
+
+    // Attach curator profiles, like enrichMoviesWithProfiles() in the TypeScript app.
+    for (auto& movie : library.movies) {
+        const auto it = library.profiles.find(movie.pubkey);
+        if (it == library.profiles.end())
+            continue;
+        try {
+            const nlohmann::json profile = nlohmann::json::parse(it->second);
+            CuratorProfile curator;
+            if (profile.contains("name") && profile["name"].is_string())
+                curator.name = profile["name"].get<std::string>();
+            else if (profile.contains("display_name") && profile["display_name"].is_string())
+                curator.name = profile["display_name"].get<std::string>();
+            if (profile.contains("picture") && profile["picture"].is_string())
+                curator.picture = profile["picture"].get<std::string>();
+            if (profile.contains("lud16") && profile["lud16"].is_string())
+                curator.lud16 = profile["lud16"].get<std::string>();
+            if (profile.contains("about") && profile["about"].is_string())
+                curator.about = profile["about"].get<std::string>();
+            movie.curator = curator;
+        } catch (const std::exception&) {
+            // Broken profile JSON: leave the movie without a curator.
+        }
+    }
+
+    return library;
+}
+
+}  // namespace moviearchive::nostr

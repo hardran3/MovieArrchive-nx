@@ -1,0 +1,142 @@
+{
+ "invoices": [
+  "lnbc2500u1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq",
+  "lnbc10m1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypq",
+  "lnbc1000m1pvjluez",
+  "lnbc100n1pvjluez",
+  "lnbc1n1pvjluez",
+  "lnbc10p1pvjluez",
+  "lnbc10001pvjluez",
+  "lnbc1pvjluez",
+  "lnbcnotanumber1pvjluez",
+  "LNBC10U1PVJLUEZ",
+  "lnbc",
+  ""
+ ],
+ "events": [
+  {
+   "id": "s1",
+   "pubkey": "aa",
+   "created_at": 1,
+   "kind": 7,
+   "tags": [
+    [
+     "e",
+     "movie1"
+    ]
+   ],
+   "content": "\ud83c\udf7f"
+  },
+  {
+   "id": "s2",
+   "pubkey": "bb",
+   "created_at": 2,
+   "kind": 7,
+   "tags": [
+    [
+     "e",
+     "movie1"
+    ]
+   ],
+   "content": "+"
+  },
+  {
+   "id": "s3",
+   "pubkey": "cc",
+   "created_at": 3,
+   "kind": 9735,
+   "tags": [
+    [
+     "e",
+     "movie1"
+    ],
+    [
+     "description",
+     "{\"tags\": [[\"amount\", \"21000\"]]}"
+    ]
+   ],
+   "content": ""
+  },
+  {
+   "id": "s4",
+   "pubkey": "cc",
+   "created_at": 4,
+   "kind": 9735,
+   "tags": [
+    [
+     "e",
+     "movie1"
+    ],
+    [
+     "bolt11",
+     "lnbc100n1pvjluez"
+    ]
+   ],
+   "content": ""
+  },
+  {
+   "id": "s5",
+   "pubkey": "cc",
+   "created_at": 5,
+   "kind": 9735,
+   "tags": [
+    [
+     "e",
+     "movie2"
+    ],
+    [
+     "description",
+     "{\"tags\": [[\"amount\", \"1000000\"]]}"
+    ]
+   ],
+   "content": ""
+  },
+  {
+   "id": "s6",
+   "pubkey": "cc",
+   "created_at": 6,
+   "kind": 9735,
+   "tags": [
+    [
+     "e",
+     "movie2"
+    ],
+    [
+     "description",
+     "not json"
+    ],
+    [
+     "bolt11",
+     "lnbc10u1pvjluez"
+    ]
+   ],
+   "content": ""
+  },
+  {
+   "id": "s7",
+   "pubkey": "bb",
+   "created_at": 7,
+   "kind": 7,
+   "tags": [
+    [
+     "p",
+     "aa"
+    ]
+   ],
+   "content": "+"
+  },
+  {
+   "id": "s8",
+   "pubkey": "bb",
+   "created_at": 8,
+   "kind": 1,
+   "tags": [
+    [
+     "e",
+     "movie3"
+    ]
+   ],
+   "content": "not an interaction"
+  }
+ ]
+}

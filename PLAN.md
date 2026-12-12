@@ -1,0 +1,415 @@
+# Movie Archive: Switch homebrew port plan
+
+## 1. What the TypeScript app does today
+
+Source: `movie-archive/` (React 19 + Vite + Tailwind, 2227 lines of app code).
+
+| Area | File | What it does |
+|---|---|---|
+| Data source | `src/services/nostr.ts` | Opens relay WebSockets, fetches kind `1` notes from 4 curator npubs, fetches kind `0` profiles and kind `10002` relay lists, parses notes into movies |
+| Selection | `parseMovieNote()` | `Title (Year)` regex, URL extraction, `archive.org/download/` detection, YouTube fallback, `t` tags as genres, `title` tag override, ignores reply notes |
+| Social | `fetchSocialStats()` | Kind `7` reactions (likes) and kind `9735` zap receipts, batched 20 ids at a time |
+| Player | `MovieCard.tsx` | HTML `<video>` for mp4, `<iframe>` for YouTube |
+| Wallet | `LightningZap.tsx` | LUD-16 resolve, NIP-57 zap request, QR of the bolt11 invoice |
+| Auth | `NostrAuthContext.tsx` | NIP-07 browser extension (`window.nostr`) |
+| State | `App.tsx` | localStorage cache, incremental `since` sync, genre/sort/search filters |
+| Settings | `SettingsModal.tsx` | Add/remove/enable curator npubs, reset to defaults |
+
+Read this plan together with the source. The port keeps the logic and the look, not the code.
+
+## 2. What changes on a Switch
+
+| Web thing | Switch replacement |
+|---|---|
+| React + DOM | **Borealis** views and cells (C++17), deko3d or OpenGL ES backend |
+| `nostr-tools` WebSocket | **mbedtls** TLS + **wslay** RFC 6455 framing, own NIP-01 client |
+| `fetch`/JSON | **libcurl** (devkitPro `switch-curl`) + **jansson** |
+| `<video>` element | **libmpv** (`switch-libmpv`) + FFmpeg `nvtegra` = **Tegra X1 NVDEC hardware decode** |
+| YouTube `<iframe>` | **not possible** on Switch. Such items are listed with a "not playable here" badge, or hidden by a setting |
+| `localStorage` | JSON files on `sdmc:/switch/MovieArchive/` |
+| NIP-07 extension | **no browser extension**. v1 is read-only. See decision D1 |
+| `qrcode.react` | `qrcodegen` (Nayuki, one C file, MIT) |
+| npub decode | bech32 decode, no crypto needed |
+| Event signing (kind 7, 9734) | cross-compiled `bitcoin-core/secp256k1` with schnorr module |
+
+Known limit: the Switch panel is 720p and the SoC is a 2015 Tegra X1. Hardware decode covers H.264/HEVC/VP8/VP9/MPEG2 up to 4K. archive.org `.mp4` derivatives (640×480 or 720p H.264) are well inside that.
+
+## 3. Stack (verified on this machine)
+
+- Language: C++17, exceptions and RTTI on (borealis needs them).
+- Build: CMake 3.31 + `devkitA64` gcc, inside the official `docker.io/devkitpro/devkita64` image (2.0 GB). Output `MovieArchive.nro`. Run `switch/build.sh`.
+- UI: [xfangfang/borealis](https://github.com/xfangfang/borealis), cloned to `switch/library/borealis`, `PLATFORM_SWITCH=ON`, OpenGL/GLFW backend (the image has `switch-glfw`, `switch-mesa`).
+- Playback: `switch-libmpv` 0.39.0 + `switch-ffmpeg` 7.1, which is built with averne's `nvtegra` NVDEC backend (confirmed: 45 `nvtegra` symbols in `libavcodec.a`). `hwdec=nvtegra`, fall back to `auto-safe`.
+- Installed in the image and usable: `switch-curl` 7.69.1, `switch-mbedtls` 2.28, `switch-wslay` 1.1, `switch-jansson` 2.11, `switch-libjpeg-turbo`, `switch-libpng`, `switch-libwebp`, `switch-freetype`, `switch-libass`, `switch-libplacebo`, `switch-sdl2`.
+- Network: `switch-curl` for HTTPS (archive.org metadata, LNURL), mbedtls + wslay for relay WebSockets.
+- JSON: `switch-jansson`. Images: `switch-libjpeg-turbo`, `switch-libpng`, `switch-libwebp`.
+- Storage: `sdmc:/switch/MovieArchive/` (`config.json`, `movies.json`, `profiles.json`, `covers/`).
+
+## 4. Layout
+
+```
+switch/
+  CMakeLists.txt
+  MovieArchive.json            # nacp metadata
+  resources/                   # icon, fonts, shaders (borealis)
+  src/
+    main.cpp
+    app/                       # App, config, cache
+    ui/                        # LibraryActivity, MovieGrid, MovieView, SettingsActivity, ZapActivity, KeyboardView
+    nostr/                     # RelayClient (ws), NostrEvent, Filter, Json, bech32, signer
+    media/                     # ArchiveOrg (metadata + file pick), Player (libmpv), MpvCore
+    core/                      # MovieModel, MovieParser, Sorting, Filters  (no libnx deps: host-testable)
+  tests/                       # host build of core/ with golden vectors from the TS app
+```
+
+Rule: `core/` never includes libnx, borealis or curl. It compiles on the host, so the parsing rules get tested on this Linux machine, not only on the Switch.
+
+## 5. Milestones
+
+**M0 Toolchain and skeleton. DONE.** devkitPro in a container, borealis cloned, `switch/build.sh` produces `MovieArchive.nro` (7.8 MB, icon and romfs included).
+
+**M1 Nostr read path. DONE.**
+
+- `src/core/movie_parser.cpp`: port of `parseMovieNote()`, same regexes and `IGNORED_TAGS`.
+- `src/core/bech32.cpp`: npub to hex and back.
+- `src/nostr/nip01.cpp`: filter JSON, REQ/CLOSE, frame parsing (EVENT, EOSE, NOTICE, CLOSED, OK, AUTH).
+- `src/nostr/ws_handshake.cpp`: base64 key, opening handshake, 101 check.
+- `src/nostr/relay_client.cpp`: mbedtls TLS + wslay framing over `mbedtls_net`, CA bundle from `romfs:/cacert.pem`.
+- `src/nostr/nostr_service.cpp`: `fetchLibrary()` reads kind 1 and kind 0 notes from every relay, pages with `until`, de-duplicates by id, sorts newest first, attaches curator profiles.
+- `src/activity/library_activity.cpp`: temporary M1 screen that runs the read path on a worker and prints the count plus the first 8 titles.
+
+Gate passed: `switch/tests/run_tests.sh` runs 39 checks. The parser matches the real TypeScript function on all **212 captured notes** (144 movies, 5 YouTube, 7 placeholder covers, tag genres, `title` tag override, replies skipped). A deliberately broken rule makes the test fail, so the comparison is sensitive.
+
+One difference from the TypeScript: the C++ read path sends one REQ per relay with all curators together, and pages with `until`, instead of one REQ chain per curator. Same notes, far fewer connections.
+
+**M2 Library UI. DONE (except search and the offline cache, moved to M2b).**
+
+- `src/ui/movie_grid.cpp`: `MovieTile` (cover, title, year, `N likes   X sats`), `MovieRow` (6 tiles, recycled by the borealis `RecyclerFrame`, left/right focus stops at the row edge), `MovieGridDataSource`.
+- `src/activity/library_activity.cpp`: header with genre and sort buttons, the grid below. The M1 debug screen is gone.
+- Genre menu: genres used by 4 or more movies, plus "All". Sort menu: Latest, A-Z, Year, Likes, Zaps. Both use the borealis `Dropdown`.
+- YouTube notes stay in the grid with a red "Not playable" badge.
+- `src/media/cover_cache.cpp`: covers download with libcurl to `sdmc:/switch/MovieArchive/covers/<fnv>.jpg` and stay there for the next start. tmdb `/original/` URLs are rewritten to `w342` so a tile is about 30 KB, not 3 MB.
+- `src/core/library_model.cpp` and `src/core/social_stats.cpp`: sorting, genre counts, sats formatting, cover file names and like/zap counting, all covered by the host tests.
+- `src/nostr/nostr_service.cpp`: `fetchSocialStats()` reads kind 7 and kind 9735 in batches of 50 ids and fills the counters after the grid is already on screen.
+
+The TypeScript grid, genre filter, sort rules, sats formatting and bolt11 amounts are now cross-checked in `switch/tests`: 60+ checks pass, including 12 invoices compared with `nostrService.getBolt11Amount()`.
+
+Still open (M2b): title search with the on-screen keyboard, `movies.json` on the SD card so the grid shows with no network, and an incremental `since` scan.
+
+**M2 original scope.** `LibraryActivity` with a scrolling grid of `MovieCard`-like cells (cover, title, year, like/zap counts), genre filter, sort menu (latest / A-Z / year / likes / zaps), search with the on-screen keyboard. Cache `movies.json` on SD, incremental `since` scan like `App.tsx`. Gate: build passes, and cached data renders when the network is off.
+
+**M3 Playback.** `ArchiveOrg::resolve()`: from the note URL, get the identifier, call `https://archive.org/metadata/<id>`, pick the best H.264 mp4 (prefer `MPEG4` / `h.264` / `h.264 IA`, height ≤ 720, skip `private`, `512Kb`), fall back to the parsed direct URL. `Player`: libmpv render to a borealis surface, `hwdec=nvtegra`, cache flags, seek/cache tuning per the archive.org research. Controls: play/pause, ±10 s, seek bar, back to close, on-screen title. Gate: build passes and mpv reports `nvtegra` in its log on device (you run this).
+
+**M4 Settings.** `SettingsActivity`: curator list with enable toggle, add npub (keyboard + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
+
+**M5 Social and zaps.** Read path first (likes, zap totals already in M2). Then, only if D1 is settled: signing with secp256k1 → kind 7 reaction "🍿", LUD-16 + NIP-57 zap request, QR of the invoice, receipt subscription for the "zap confirmed" toast.
+
+**Optional.** Cover thumbnail cache with a size cap, resume position per movie, FPS/stats overlay.
+
+## 6. Decisions to settle
+
+**D1 Sign-in.** A Switch has no browser extension. Options:
+1. Read-only, no likes or zaps (simplest, safest). Zaps open the invoice QR read-only… which needs a signer too. So: read-only means no zaps either.
+2. `nsec` typed on the on-screen keyboard, stored in `config.json`. Full likes and zaps, but the key sits in plain text on the SD card.
+3. NIP-46 `nostrconnect://` QR, signed on the phone. Full features, no key on the console, but a lot more work.
+**Decided: option 1 for v1.** The app is read-only. Likes and zaps are shown but not sent. Option 3 can come later.
+
+**D2 YouTube items. Decided.** Keep them in the library with a "not playable here" badge (M2).
+
+**D3 Renderer. Decided: OpenGL.** Settled by the toolchain, not by taste: the stock `switch-libmpv` has only `render.h` and `render_gl.h`, so mpv can draw through OpenGL only. Borealis therefore runs its OpenGL/GLFW backend and mpv uses `MPV_RENDER_API_TYPE_OPENGL`. A deko3d mpv path needs averne's patched mpv build (what Switchfin/NXMP ship), which is extra work with no gain for 480p-720p archive.org files. Recommendation: OpenGL. Keep in mind Switchfin has a `MPV_SW_RENDER` mode as a last-resort fallback.
+
+## 6a. M3 player (in progress)
+
+- Graphics path: PLATFORM_SWITCH with `USE_DEKO3D=OFF` builds borealis with `lib/platforms/glfw/glfw_video.cpp` and nanovg for OpenGL 3 (`glad` + `glfwGetProcAddress`). There is a real GL context, so `mpv/render_gl.h` works.
+- `media/mpv_player`: mpv handle (`vo=libmpv`, `hwdec=auto-safe`, `ao=null`, `msg-level=all=warn`), OpenGL render context made on the first `render()` call (GL context is current inside a view's `draw`), 1280x720 FBO + texture, FBO/viewport saved and restored around `mpv_render_context_render`.
+- `activity/player_activity`: full screen `VideoView` (letterboxed `nvgImagePattern` over the mpv texture) plus a top bar with title, time and decode mode. A play/pause, Left/Right 10 s, LB/RB 60 s, B back.
+- `MovieTile` stores its `Movie` and opens the player on A. YouTube notes open a dialog instead (they are not playable here).
+- `switch-libmpv` 0.39.0 has **no audio output** (only "Null audio output"), so sound is off. Audio needs a custom mpv build with a libnx audren AO, or a separate decoder path.
+- The Switch ffmpeg in devkitPro is built without TLS: "https protocol not found, recompile FFmpeg with openssl...". mpv therefore failed all `https://` links with `end of file (reason 4)`. Fix: `media/curl_stream` registers the `mahttps://` protocol through `mpv_stream_cb_add_ro`, and reads with libcurl (`CURLOPT_CAINFO romfs:/cacert.pem`, seek by `CURLOPT_RESUME_FROM_LARGE`). `MpvPlayer::start` rewrites `https://` to `mahttps://`.
+
+## 6c. Hardware decode decision (2026-12-12)
+
+SwitchWave (`github.com/averne/SwitchWave`) is the reference. Its `mpv.conf` uses `hwdec=nvtegra`, and the nvtegra hwdec driver lives in `video/out/hwdec/hwdec_deko3d.c` of averne's mpv fork. It is a **deko3d** interop driver, so hardware decode needs mpv's deko3d renderer. The stock Switch libmpv has no nvtegra hwdec and no audio output at all.
+
+Decision: go to deko3d. Pieces:
+
+1. **Done:** `switch/build-mpv.sh` clones `averne/mpv` and `averne/libuam`, builds libuam with meson and mpv with waf, and installs `switch/third_party/mpv-install/lib/libmpv.a` (15.6 MB) with `--enable-deko3d --enable-hos-audio --disable-gl --enable-libmpv-static`. Build notes: needs `meson python3-mako bison flex` from apt (image has no pip), `CC/CXX/AR/LD` set to the cross tools, `-specs=$LIBNX/switch.specs` in LDFLAGS, and `-D_POSIX_VERSION=200809L` in CFLAGS (mpv's POSIX probe). ffmpeg stays the devkitPro 7.1 portlib, whose `ff_hwcontext_type_nvtegra` and `ff_h264_nvtegra_hwaccel` are what the driver uses.
+2. **Done:** borealis builds and links with `-DUSE_DEKO3D=ON`; `build.sh` always passes the flag. glide/GLFW is gone, `deko3d` is in `APP_PLATFORM_LIB`, and the three nanovg shaders are compiled with `uam` into `resources/shaders/*.dksh` (gitignored) and packed into romfs. The GL player (`activity/player_activity.cpp`, `media/mpv_player.cpp`) is left out with `-DMA_NO_PLAYER`; a tile click shows a dialog until step 3.
+
+   Device check (build stamp `Dec 12 2026 02:07:09`): the grid loads 529 movies on deko3d, scrolling through rows 0-7 pulls covers and social counts, no crash, clean exit. Applet type is 0, as before.
+3. **Done, in the build:** `activity/player_activity` and `media/mpv_player` use `MPV_RENDER_API_TYPE_DEKO3D`. mpv draws straight into the framebuffer that borealis presents (`SwitchVideoContext::getFramebuffer()`), so no nanovg image is needed at all: the UI just draws on top. Order per frame: borealis submits the clear, the video view signals `readyFence` on the borealis queue, mpv waits for it on its own queue and renders, then the borealis queue waits for mpv's `doneFence` before the UI command list, so nanovg lands above the video. Player views are transparent so nothing covers the video. Options: `hwdec=nvtegra`, `hwdec-codecs=h264,hevc,vp8,vp9,mpeg2video,mpeg4,vc1,mjpeg`, `vd-lavc-dr=yes`, `ao=hos` (falls back to `null`), `vo=libmpv`.
+   Linking: the image's pkg-config keeps its own search path and always picks stock `switch-libmpv`, so `CMakeLists.txt` links `${MPV_PREFIX}/lib/libmpv.a` and `libuam.a` by path, with the library list copied from its `mpv.pc` (plus `lzma` and `zstd`, which libarchive needs).
+   Device tests so far: audio plays; with a ready fence handed to mpv nothing renders at all; without it the video appears but flickers because the clear and mpv's queue race. The `getQueue().waitIdle()` variant lost the video completely (only a flash when the player closed). Now the code uses the fence pattern from the working switchfin player: the view signals `readyFence` on the borealis queue after the clear, mpv waits for it on its own queue, renders into the current framebuffer, and then the borealis queue waits for mpv's `doneFence` before the nanovg draw and the present. No CPU wait, no `waitIdle`. Also `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` plus `video-timing-offset=0`, and no `ADVANCED_CONTROL`. Frame size = view points x `Application::windowScale` (1280x720 points x 1.5 = 1920x1080 docked, x 1.0 = 1280x720 handheld).
+
+   **Video was invisible, and why (2026-12-12):** a readback probe (`dkCmdBufCopyImageToBuffer` of a 32x32 patch, later removed) showed the video pixels were in the frame we draw, but the frame on screen was flat `31,34,39`. That is `brls/highlight/background`: borealis fills the focused view with it in `View::frame`. The player root is focused and full screen, and nanovg records that fill before the video view draws, so it executes after mpv's GPU write and covers the video. The title bar and hints are recorded after, so they stayed visible. Fix: `root->setHideHighlight(true)` in `PlayerActivity::createContentView()`. Also: mpv now redraws the last frame on every UI frame (60 Hz UI, 24 Hz video), so the picture does not blink out between video frames. Confirmed on device: the video shows with sound.
+
+   **Deploy note:** nxlink/netloader stops at 13,343,351 bytes (48%), so a 27 MB `.nro` never installs and the old build keeps running. Use the Switch's FTP server instead: `curl -T build_switch/MovieArchive.nro "ftp://192.168.0.78:5000/sdmc%3A/switch/MovieArchive.nro"` (anonymous, ~3 s, verified by listing the directory).
+4. deko3d API notes: this deko3d has **no** `dkFenceInitialize` (zero-init `DkFence` is enough), `DkImage` has no size accessors, and borealis has no `Application::getVideoContext()` (use `getPlatform()->getVideoContext()`). Framebuffer size comes from `appletGetDefaultDisplayResolution`. A focused borealis view paints `brls/highlight/background` over itself, so any full screen view that must show something drawn outside nanovg needs `setHideHighlight(true)`.
+
+## 6d. Local library cache (2026-12-12)
+
+Nostr cost per start: 5 relays, about 1,300 notes, then social batches (about 60 s).
+
+* `core/library_cache.{hpp,cpp}`: `Snapshot {movies, profiles, savedAt, newestNote}` in `sdmc:/switch/MovieArchive/library.json`, written to `.tmp` then renamed. `merge()` adds what the new fetch does not have (new copy wins on the same id), sorts newest first, and keeps the newest `created_at`. `describeAge()` prints "5 min ago" and so on. `load()` refuses a broken file, so the app falls back to the network.
+* `LibraryActivity`: `loadCachedLibrary()` fills the grid before the worker starts. The worker asks the relays only for notes newer than `newestNote`; a full fetch happens when the cache is older than 7 days (`kFullRefreshSeconds`). After the library fetch and again after the social fetch it saves. Logs: `cache: loaded N movies, saved X, newest note Y`, `library: new notes only, cache saved X, asking since N`, `cache: saved N movies ...`.
+* Offline switch: if `sdmc:/switch/MovieArchive/offline` exists, no worker starts at all (no sockets), grid from cache only.
+* Host test `tests/library_cache_test.cpp`: round trip, merge, newest copy wins, age text, broken file. Run with `./tests/run_tests.sh`.
+
+## 6e. Player controls and overlay (plan, 2026-12-12)
+
+Goal: a bottom overlay with poster, title, progress bar and time; hints under it; it hides after a timeout; touch controls in handheld mode.
+
+### Layout (1280x720 points, bottom of the screen)
+
+* Panel: full width, about 150 points high, background `nvgRGBA(0,0,0,200)`, rounded top corners.
+* Poster on the far left: 84x120 points (2:3), rounded 6, from `CoverCache` with `movie.coverImage`; a dark box shows while it loads or when there is no cover.
+* Right of the poster, in one column that grows:
+  1. Title, 20 pt, one line, cut with "..." when long.
+  2. Progress bar: 6 points high, rounded, grey track, accent fill, small knob at the play head.
+  3. A row under the bar: time `12:34 / 1:30:02` on the left, player state (`Loading...` or `Decode: nvtegra`) on the right.
+* Control hints under the panel: 13 pt, grey, `A play/pause    Left/Right 10 s    LB/RB 60 s    B back`.
+* All of it is one view, so it hides and shows as a unit.
+
+### Show and hide
+
+* Visible at start and after any input: button, stick or touch.
+* Hides 3 s after the last input while playing. Stays visible while paused.
+* Fade in and out over 150 ms with `View::setAlpha`.
+* Timer: a small `brls::Ticking` that counts up and calls back when it reaches 3 s. Every action handler and every touch resets it.
+
+### Progress bar
+
+* New `ProgressBarView : brls::View` that draws the track, the fill and the knob with nanovg. It reads `position()` and `duration()` from the player every frame.
+* Seek: Left/Right 10 s, LB/RB 60 s (already there), now with `allowRepeating = true` so a held button keeps seeking.
+* New `MpvPlayer::seekTo(double seconds)` for an absolute seek.
+
+### Touch (handheld only)
+
+* Tap on the video: show the overlay when hidden, hide it when shown. `TapGestureRecognizer` on the root.
+* Tap on the progress bar: seek to that point (x / bar width x duration).
+* Drag on the progress bar: scrub; seek when the finger lifts. `PanGestureRecognizer` with `PanAxis::HORIZONTAL`.
+* Tap on the left or right third of the video: seek -10 s or +10 s.
+* The console has no touch screen, so this only matters in handheld mode; borealis switches the input type by itself.
+
+### Files
+
+* `switch/src/ui/player_overlay.{hpp,cpp}` (new): `PlayerOverlay` (panel, poster, title, bar, time, hints) and `ProgressBarView`.
+* `switch/src/activity/player_activity.cpp`: use the overlay, add the timer, the gestures and the seek actions.
+* `switch/src/media/mpv_player.{hpp,cpp}`: `seekTo()`.
+
+### Steps
+
+1. Overlay layout only: poster, title, bar, time, hints. No timeout, no touch.
+2. Timeout and fade.
+3. Seek from the bar and held buttons.
+4. Touch: tap to show or hide, tap and drag on the bar, tap left or right to jump.
+
+### Checks
+
+* Build after each step. Device check: poster and title show, the bar moves with the video, the overlay hides after 3 s and comes back on any button, a tap on the bar seeks, a drag scrubs, and the hints stay under the panel.
+
+### Risks
+
+* Touch gestures on the root may fight the focus system; test on the console in handheld mode.
+* The poster comes from the cover cache, so it is usually already on the SD card from the grid.
+
+## 6f. Changes inside our copy of borealis (2026-12-12)
+
+`switch/library/borealis` is a normal part of the tree, not a submodule we pull. If it is ever updated, these six changes must go back in. Items 1 to 4 are for the cover grid, 5 and 6 for the picture upload.
+
+1. `library/lib/views/recycler.cpp`, `RecyclerFrame::selectRowAt()`: the selected row is put at the top edge. The old code scrolled it to the middle of the frame (`offset -= getHeight() / 2`), which showed only half a row below it. Now `offset -= cacheFramesData[count - 1].height`.
+2. `library/include/borealis/views/scrolling_frame.hpp` and `library/lib/views/scrolling_frame.cpp`: new `ScrollAnchor` setting (`CENTER` or `TOP`; default `CENTER`) with `setScrollAnchor()`. `updateScrolling()` uses `localY` instead of the middle of the frame when the anchor is `TOP`. The recycler constructor sets `ScrollAnchor::TOP`. This is the part that really moves the row: `ScrollingFrame::updateScrolling()` runs on every focus change and `selectRowAt()` alone was not enough.
+3. `library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus()`: the frame only keeps the rows in view in memory, so UP from the top row had no cell to focus and borealis sent the focus to the header. Now, when the next row is not in memory, the frame scrolls it in with `selectRowAt()` and then focuses it. DOWN past the last loaded row uses the same path.
+4. Same function: a row change keeps the same column. The old code used `getDefaultFocus()`, which is the first tile. The column logic must only run when the focus is on a *child* of the row (a grid tile); a list cell (the genre and sort lists use the same recycler) takes the focus itself, and picking one of its children left a view that cannot take focus, which froze those lists on the first item. Guard: `focus != currentView && focus->getParent() == currentView`.
+
+5. `library/include/borealis/extern/nanovg/dk_renderer.hpp`, `library/lib/extern/nanovg/deko3d/dk_renderer.cpp` and `library/include/borealis/extern/nanovg/nanovg_dk.h`: new `DkRenderer::BeginUploadBatch()` / `EndUploadBatch()`, given to the app as `nvgBeginUploadBatchDk()` / `nvgEndUploadBatchDk()`. Before, every picture made its own command list and then waited for the graphics chip (`waitIdle`), which took 16 to 30 ms per picture. Inside a batch all the copies go into one command list. `src/media/cover_texture.cpp` uses it for the grid covers. `UploadBatch` (in `dk_renderer.cpp`) keeps the command memory and the scratch memory of the pixels alive until the chip is done with them.
+
+6. Same three files: the batch does not wait. `EndUploadBatch()` submits the copies, signals a `DkFence` of the batch and returns; the copies are on the drawing queue, so every later draw already sees the finished pictures. `CollectUploadBatches()` (called once for each frame in `DkRenderer::Flush`) frees a batch once its fence says the chip is done, and waits for all of them if more than four are open. `DeleteTexture()` waits for open batches first, because a picture on its way to the chip must not lose its memory. `dk::Fence::wait(0)` is the non-blocking test; `waitTimeout` does not exist in this deko3d version.
+
+Device check: the selected row stays at the top, UP and DOWN keep the column and stay in the grid, and the genre and sort lists move again.
+
+## 6g. Grid scroll: covers (2026-12-12)
+
+The cover grid was jerky on a long scroll. This is where it ended up, and what is still open.
+
+Cost of one cover, measured on the Switch with the logs of this work:
+
+| step | before | after |
+| --- | --- | --- |
+| card read of the small copy | not there | 5 to 16 ms |
+| picture decode | 17 to 386 ms, on the draw thread | 1 to 2 ms, on a worker thread |
+| cut to 2:3 and make small | 8 to 133 ms | 4 ms |
+| send to the graphics chip | 16 to 30 ms for each cover, before the next draw | in a batch, with no wait |
+| one row of seven covers | about half a second of stopped frames | no stopped frame; the pictures arrive as they are ready |
+
+### Done
+
+1. `src/media/cover_texture.{hpp,cpp}`: one worker thread reads, decodes and cuts each cover to 2:3 at 270x405, and the draw thread only makes the picture from the ready pixels. `MovieTile` asks for its texture each frame, because `MovieGridDataSource` has no hook for a row that scrolls in.
+2. Decode with libjpeg at 1/2, 1/4 or 1/8 of the size (`scale_num` / `scale_denom`). This was the biggest win. stb is the fallback for files that are not JPEG.
+3. Small copies on the card: `covers/small/<name>.jpg`, 270x405, JPEG quality 88, about 20 KB. `CoverCache` makes one with `covertexture::ensureSmall()` right after it saves a new cover. `decode()` reads the small copy when it is there, and writes it when it is missing, so a big cover is decoded once ever. Covers already on the card got theirs on their first look.
+4. Upload batches (`6f` item 5): all ready covers travel in one command list. `pump()` gathers them first: a batch leaves when three are ready, or after 120 ms for the first one.
+5. The batch does not wait for the chip any more (`6f` item 6). Copies go on the drawing queue, so the next draw already sees them.
+6. Picture limit 400, and read ahead: `MovieGridDataSource::cellForRow` calls `covertexture::prefetchRow()` for the rows just before and after. Prefetched covers wait behind the covers that are on screen, at most 28 of them.
+7. A label only lays out its text again when the text changed. Row fill was 20 to 84 ms, partly text layout.
+8. Held-button repeat is a setting now (`6f` item 5, `setRepeatTiming()`): the grid uses 700 ms, then one row each 260 ms. The genre list, the sort list and the player set the normal 250 / 100.
+9. The decode thread is made with `new` and joined on the way out. libnx has no thread detach, so `detach()` throws; and without the join the thread used the static objects of `cover_texture.cpp` after they were destroyed, which broke the app on exit (Atmosphere `2001-0106`, user break). `main` calls `covertexture::shutdown()` after the main loop.
+
+The timing logs of this work are removed again. What is left in the log: `cover: decode thread started` and `stopped`, `cover: cannot start the decode thread`, `cover: dropped old pictures, N held`, `cover: cannot make a small copy of ...`.
+
+### Possible later, if a scroll is still felt
+
+1. Hold more covers. One picture is 270 x 405 x 4 = 427 KB. 400 covers is about 171 MB. The picture memory in borealis starts at 4 MB and adds a 4 MB block when it is full, so the limit is the memory of the app (a title override has about 3 GB). 600 covers is about 256 MB and cuts the drops on a long scroll; 800 is about 340 MB. Measured drops: 93 covers dropped in a 52 second scroll with a limit of 400.
+2. Log the free memory once at the end of a scroll, so the limit is picked from a number and not a guess.
+3. A second decode thread. The Switch has three cores and covers use one.
+4. Covers that are still slow are the very large ones: a 2100 pixel wide poster took 148 ms at 1/4. Go to 1/8 for those.
+5. Smaller covers (216 wide = 280 KB) would let more of them stay in memory, at a cost in sharpness.
+6. `MovieTile::draw` calls `covertexture::pump()` for each tile. One call for each frame would be cleaner; it is cheap now, so this is tidying only.
+
+## 6h. YouTube playback (plan, 2026-12-12)
+
+A note that only links a YouTube page shows a "YouTube" badge and cannot play. Goal: it plays in our player, with sound and with the same overlay.
+
+**Path A is built (2026-12-12, build at 02:18).** The player asks the player API on a worker thread, presses the one progressive file with video and sound (itag 18, 360p) into the curl stream, and the overlay says what it is doing. New files: `src/youtube/player_response.{hpp,cpp}` (pure parse, host tested) and `src/youtube/resolve.{hpp,cpp}` (curl). Changed: `core/movie.hpp` (`youtubeId` and `youtubeIdFromUrl()`, so an old cache entry with an embed URL still works), `core/movie_parser.cpp`, `core/library_cache.cpp` (`ytid`), `media/curl_stream.cpp` (user agent and referer for the stream, and the rate in the log), `media/mpv_player.cpp` (`startYouTube()`, `tick()`, `status()`), `ui/player_overlay.cpp`, `ui/movie_grid.cpp` (badge says "YouTube"), `activity/player_activity.cpp`, `tests/youtube_test.cpp`.
+
+The path A questions are answered:
+- The `ANDROID` 20.10.38 client answers `OK` and gives plain `url`s (no cipher) on 2026-12-12.
+- Those URLs have no `n` parameter, so there is no speed limit on them. Measured from a home connection: 4.7 MB/s, far more than 720p needs. QuickJS and the `n` work are not needed.
+- **Most videos have no progressive file any more.** Of the four notes tried on the device, none had itag 18; all four had only `adaptiveFormats` (picture and sound apart). So path A picks: a progressive file when there is one, else the largest AVC MP4 picture at or under the screen height (720 in the hand, 1080 in the dock) plus the best AAC sound, and mpv plays the sound through `audio-file`.
+- AAC and AVC are chosen because the Switch hardware decoder and mpv handle them without surprises.
+- **googlevideo answers 403 when the request carries no `Range` header.** A plain GET is refused with 403; the same GET with `Range: bytes=0-` answers 206 and sends data. Our curl stream only sent a range after a seek, so every YouTube stream failed with "Failed to recognize file format". `media/curl_stream.cpp` now always sends a range, from offset 0 too; other servers answer 206 to that as well. Measured on a home connection: 206 with the range, 403 without it, and with any user agent.
+
+**Path A, second try (build 02:57).** The Android links turned out to be useless: they stop after about 2 MB. Measured from a home connection with a fresh link: `0-1000000` answers 206, `1000000-2000000` answers 206, `2000000-3000000` answers 403, and a jump to 50 MB answers 403 too. The same video from the `VISIONOS` client (1.02, needs `visitorData` from `/sw.js_data`) answers 206 at any offset (`50000000-`, `200000000-`), and its `Content-Range` gives the whole size. It sends about 2.7 MB per request and then closes the answer.
+
+So the resolve now asks the visionOS client first and keeps Android as the fallback, and the stream sends a closed 2 MB range and asks for the next piece when one ends before the file does. Checked on the host: three 2 MB pieces of the 480p picture join into one MP4 that ffprobe reads as h264 644x480, 6870 s, and two pieces of the sound read as AAC.
+
+The visionOS answer carries AVC video and AAC sound apart, so the picture and the sound still arrive as two files.
+
+**Start delay, fixed 2026-12-12 (build 03:15).** The first two plays took 46 s to start and never started, because ffmpeg wants the index at the end of the fragmented MP4, and our stream answered every seek with a new download: 382 and 732 requests before the first frame. What we took from `murat303/ytb-player` (a fork of switch-newpipe):
+- its stream refuses a seek past the downloaded part, so ffmpeg gives up on the index and plays at once;
+- it keeps one connection for all pieces, because a TLS handshake per piece is slow on the Switch;
+- it asks for 1 MB at a time.
+
+`media/curl_stream.cpp` now:
+1. keeps the downloaded bytes in a 32 MB memory window (16 MB is dropped at the front when it is full) and serves a read or a short seek back from it with no request at all;
+2. answers `MPV_ERROR_UNSUPPORTED` to a seek outside that window, which is what stops the walk to the end;
+3. keeps the curl handle between pieces, so the connection and its TLS session are reused;
+4. asks for 1 MB per request;
+5. logs the first three refused seeks and then every 64th, instead of hundreds of lines.
+
+Nothing of the video is written to the SD card; only the log grows.
+
+That try failed on the device (build 03:15): with every seek refused, mpv did not start. It read 16 KB, then asked for random far offsets (3.6 GB, 4.2 GB) hundreds of times, and no piece ever finished. So the rule from ytb-player does not carry over: their stream also lets a seek land anywhere in the file it has already written to the card, and their downloader keeps running on its own thread.
+
+The fix (build 03:24) is the plain one:
+- `size_fn` now answers with the real size from `Content-Range`, so mpv jumps straight to the end for the index instead of walking;
+- a seek outside the memory window drops the buffer and asks the server for that place (one request, same kept connection), so any seek works;
+- the stream waits for the first 64 KB right after it opens, so mpv finds the size and the start of the data at once;
+- the 32 MB memory window, 1 MB pieces, one kept connection and the quieter log stay.
+
+**Confirmed on the device 2026-12-12 (build 09:29):** two notes play with picture and sound. Device log 03:39: no `302` at all (140 pieces, all `206`), so nothing to redirect, and the seeks stayed inside the memory window: no request, no log line, and the picture moved at once.
+
+Build 03:48 adds one repair: a server that closes a piece early (`Failure when receiving data from the peer`) no longer ends the stream. The bytes that arrived are kept and the rest of the piece is asked for again, up to six times.
+
+Build 03:39 learns the machine behind the first `302 Found` and asks it directly for the later pieces, so the redirect is paid once per video instead of once per MB. If that learned address fails, the stream drops the part it sent and goes back to the address the player gave it.
+
+Start was 10 s on the first note (3 s resolve, 2 s player setup, 3.5 s to the first bytes) and 1.4 s picture / 2.6 s sound on the second. Each 1 MB request first gets a `302 Found`, and curl follows it, so every piece pays one extra round trip.
+
+That worked on the device at once: first frame after about one second, size and first piece logged. It played **without sound**: mpv listed only `Video --vid=1`, and the sound link was never opened. This mpv ignores the `audio-file` option. `murat303/ytb-player` adds the sound with the `audio-add <url> select` command after the file loads, and it is now done the same way in `pollEvents()` on `MPV_EVENT_FILE_LOADED` (build 03:29).
+
+Below is the rest of the plan, still as written.
+
+### What switch-newpipe does
+
+Read from `mirusu400/switch-newpipe` (GPL-3; we take the facts, not the code):
+
+- One endpoint does the work: `POST https://www.youtube.com/youtubei/v1/player?prettyPrint=false` with `{videoId, contentCheckOk, racyCheckOk, context:{client}}` and the client headers (`X-Youtube-Client-Name`, `X-Youtube-Client-Version`, a matching `User-Agent`).
+- First it asks `https://www.youtube.com/sw.js_data` with a random `VISITOR_INFO1_LIVE` cookie to get `visitorData`. The Apple Vision Pro client needs it.
+- Client chain, in order:
+  1. `VISIONOS` 1.02 (Apple, `RealityDevice17,1`): gives `streamingData.hlsManifestUrl`. The master playlist lists 720p and 1080p variants and several audio groups (`EXT-X-MEDIA`), including YouTube's dubbed tracks and none marked default. 720p/1080p with sound, and no throttle. This is the path they use.
+  2. `ANDROID` 20.10.38: gives `formats` (progressive, audio and video in one file, itag 18 is 360p) and `adaptiveFormats` (split tracks). This is the fallback.
+  3. `ANDROID_VR` 1.65.10 (Quest 3): a last resort; the repo says YouTube now answers 403 after the first burst.
+- HLS is the "no throttle" path. A progressive or adaptive `googlevideo.com` URL carries an `n` parameter; with a wrong or missing `n` YouTube limits the speed. NewPipe computes `n` with QuickJS and a function cut out of `player.js`.
+- Their player writes the chosen HLS master to `sdmc:/switch/switch_newpipe_selected.m3u8` and gives that file to mpv, with `hls-bitrate`, `alang`, `referrer`, `user-agent` and `tls-verify=no`. ffmpeg then downloads the segments.
+- Their build does not use the stock portlibs: `vendor/switch-portlibs` builds ffmpeg with mbedtls TLS and patches `mpv.pc` to link `-lmbedtls -lmbedx509 -lmbedcrypto`.
+
+### What we have (checked in the devkita64 image)
+
+- Stock `libavformat.a` has the `hls` demuxer and the `http` protocol, and the string `https`, but no TLS backend at all (no mbedtls, openssl or gnutls symbols). So ffmpeg cannot open an `https://` segment today.
+- Our app already links mbedtls (it is used by `nostr/relay_client.cpp`), and `media/curl_stream.cpp` already plays an `https://` URL through libcurl: mpv reads it by a stream callback, and seek restarts the transfer at a byte offset. This is the code that plays our http video links now.
+- Our `mpv` is averne's fork on the same portlibs ffmpeg, so it has the same TLS limit.
+
+### Options
+
+| option | what it gives | work | risk |
+| --- | --- | --- | --- |
+| A. Progressive 360p | plays now, audio and video in one file, seek works (range requests, as today) | small: a resolver and a few lines in the player | the `n` throttle can make 360p stutter |
+| B. HLS through our own segment stream | 720p docked and 1080p, sound, no throttle | medium: a playlist parser and a segment stream | seek is limited to the part already fetched |
+| C. ffmpeg rebuilt with mbedtls TLS | mpv opens the HLS URL itself, like newpipe | large: a second portlibs build in `build-mpv.sh` | the image and our build drift apart |
+| D. `n` decryption with QuickJS | full speed on progressive and adaptive | large: a quickjs portlib and a JS harness | `player.js` changes often |
+
+Plan: A first, then B. A is a day of work and it tells us from the device log how bad the `n` throttle really is. B is the feature people expect. C and D are only needed if B fails.
+
+### Steps
+
+1. `core/movie_parser.cpp`: keep the plain page URL (`https://www.youtube.com/watch?v=<id>`) instead of the `/embed/` URL, and add `Movie::youtubeId`. `core/library_cache.cpp`: save and load `ytid`; when it is missing and the URL is an embed URL, take the id out of the URL, so old cache entries keep working.
+2. New `src/youtube/resolve.{hpp,cpp}`: libcurl calls in the style of `media/cover_cache.cpp`, `third_party/json` for the response. `visitorData()`, `player(client, id)`, `pickProgressive()`, `pickHls()`. The picking functions take a JSON string and return a small struct, so the host test can check them against saved responses.
+3. `media/mpv_player.cpp`: a `start(ResolvedMedia)` path with `http-header-fields: Origin: https://www.youtube.com` and `referrer`, plus `user-agent`. Resolve on the player thread, not the draw thread, and put the state in the overlay (`YouTube: 720p HLS`, `YouTube: 360p`).
+4. Path A: take itag 18 from `formats`, hand the URL to `httpstream::toPlayableUrl()` and play. Log the transfer rate at the end of a play, so the throttle is visible in numbers.
+5. Path B: `media/hls_stream.cpp`. It reads the chosen variant playlist, keeps the segment list with durations, and serves the bytes as one stream to mpv through a second stream callback. Concatenated MPEG-TS segments play as one file. Seek jumps to the first segment at or before the target time, if that segment is already fetched.
+6. `ui/movie_grid.cpp`: drop the "cannot play" dialog for YouTube. If the resolve fails, show the reason from `playabilityStatus`, then the dialog. The badge stays, but it means "plays through YouTube" and not "cannot play".
+7. Docs and tests: `PLAN.md` gets the outcome; `tests/` gets fixture tests for the format and playlist pickers, and for the id from an old embed URL.
+
+Order: 1, 2, 3, 4 (A), check on the device, then 5 and 6 (B).
+
+### Risks
+
+- YouTube changes the API, the client versions and the `player.js` function often. Keep every client name, version and `User-Agent` in one block at the top of `resolve.cpp`, and log `playabilityStatus` text on a failure.
+- A bot check ("Sign in to confirm you're not a bot") can appear. The visionOS path needs no token today. If it stops working, C and D are the way back.
+- Two extra requests for each play (visitor data, player API), about 200 to 500 ms. The overlay must show a load line, or the wait looks like a freeze.
+- Age-restricted, private or region-locked video: `playabilityStatus` is not `OK`. Show the reason, keep the badge.
+- Live streams and Shorts: live HLS has no end and a moving playlist. First make on-demand work, then look at live.
+- Their code is GPL-3. Write our own; do not copy their files.
+
+## 6b. Debugging
+
+- Every run writes `sdmc:/switch/MovieArchive/moviearchive.log` (rotated to `.old` at 512 KB).
+- The same lines go to stdout, so `nxlink -a <ip> -s MovieArchive.nro --args -d` shows them live.
+- `--args -v` turns on the borealis debug view (FPS and log on screen).
+- `std::set_terminate` writes `CRASH terminate: ...` before an uncaught exception kills the app. A hard fault (bad pointer, out of memory) writes no CRASH line, but the last lines still show the step it died in.
+- Logged steps: startup, activity create/destroy, relay lines, library size, grid refresh (count and filter), every grid row built, every focus edge, every cover download result, a heartbeat every 5 s with the number of covers still queued.
+- Each thread keeps a `step` name (`logStep`). The crash handler prints it: `CRASH terminate: <what> (step: <step>)`.
+- Worker threads catch their own exceptions and log `worker: exception at step [...]`. A failed worker no longer kills the app.
+- The heartbeat no longer uses its own thread (it uses `brls::delay`), to cut thread count.
+- Relay connect and TLS failures log the mbedtls code and text, plus `errno`.
+- The applet type is logged at start (3 = application / title override, 1 = applet).
+
+### Exit and quit (2026-12-12)
+
+- `setGlobalQuit(true)` is now set in `main()`, so the + button closes the app. Borealis leaves global quit off by default, so + did nothing before.
+- Exit with + or with HOME both join the workers; the log shows `activity: library destroyed, worker joined` and no `CRASH` line.
+- Device run at 18:37 confirmed: scroll past row 3 works, `cover: previous worker joined` appears, social pass ends at `social: 445 movies have interactions`, exit is clean.
+
+### Scroll crash root cause (2026-12-12)
+
+`CRASH terminate: no active exception (step: cover: worker start)`, right after `grid: cell for row 3`, with `cover: worker started` in the log twice. The cover worker returned when the queue ran empty, but its `std::thread` stayed joinable. The next `worker_ = std::thread(...)` overwrote a joinable thread, and `std::terminate` ran. Row 3 was just the first scroll after the queue emptied. Fix: `startWorker()` joins the finished worker before it starts a new one; `running_`/`starting_` are set inside `startWorker()` under the same scheme.
+
+### Crashes found and fixed (2026-12-11/12)
+
+1. `thread_local` in the logger killed the app before `main()`, so no log appeared. Fixed: a plain global holds the step name.
+2. Exit crash: `CRASH terminate: Function not implemented (step: relay: tcp connect)` came 17 ms after `activity: library destroyed`. The relay worker kept fetching social stats after the screen was gone, and the app shut its sockets down under it. Fixed: `FetchOptions::isCancelled` is checked between relays, pages and batches; the activity joins its worker (up to 1.5 s) before it lets go; `CoverCache::stop()` joins its worker too.
+3. Exit crash proof: the log shows `activity: library destroyed, worker detached` 17 ms before the crash, so the fetch worker was still alive at shutdown.
+4. Build with `thread_local` also showed the app could reach `main` but the first line was lost, so the logger now prints to stdout before it opens the file and logs `fopen` errors with `errno`.
+
+### Crash seen on device (2026-12-11)
+
+`CRASH terminate: Function not implemented` right after `library activity pushed`, and every relay fails with `cannot open TCP connection`. `Function not implemented` is ENOSYS, which a C++ std call throws as `std::system_error` (thread, mutex or file system). Build 2026-12-11 17:52 removed the extra thread and adds step names, so the next log names the exact call.
+
+## 7. Risks
+
+1. **mpv inside borealis.** Borealis has no video view. mpv draws with the OpenGL render API into an FBO, then that texture is shown by borealis (Switchfin does the same, and puts the frame render on the main thread through a `brls::sync` tick). Proof in M3, before building more UI on it. This is the main reason M0-M2 come first.
+2. **`switch-libmpv` is static and OpenGL only.** No deko3d video output, see D3. If that becomes a real limit, averne's mpv fork is the escape hatch.
+3. **`switch-curl` is 7.69** (no WebSocket support), hence the own mbedtls + wslay client.
+4. **secp256k1 on devkitA64** may need `-DSECP256K1_DISABLE_ASM=ON`. Only needed for D1 option 2/3.
+5. **I cannot run the .nro.** I can build it here and check the build, not the app on your console. Device tests are yours to run: copy `MovieArchive.nro` to `sdmc:/switch/MovieArchive/MovieArchive.nro`, or `nxlink -a <ip> -s MovieArchive.nro` with hbmenu open. I will give you a checklist per milestone.
+6. **archive.org** throttles (429) and some items are dark (403). Handled in M3 with the `is_dark` check and a descriptive User-Agent.
+7. **RAM.** Switch homebrew gets a small heap by default. Borealis plus mpv plus JSON caches needs a raised heap size in the NPDM/`__nx_heap_size`. Checked in M0.

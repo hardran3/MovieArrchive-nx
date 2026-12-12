@@ -1,0 +1,18 @@
+build*/
+*.elf
+*.nro
+*.nacp
+*.map
+library/borealis/
+build/
+fixtures/reference.json
+
+# averne's mpv/libuam sources and their build output (see build-mpv.sh)
+third_party/mpv/
+third_party/libuam/
+third_party/mpv-build/
+third_party/mpv-install/
+third_party/*.log
+
+# deko3d shaders compiled with uam during the build
+resources/shaders/
