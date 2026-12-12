@@ -46,6 +46,11 @@ private:
     std::thread checker_;
     // The checked link, kept for the player while it is fresh.
     std::shared_ptr<const linkcheck::Preload> ready_;
+
+    // The handover to the player runs one frame later; dead means this screen
+    // went away first.
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+    bool leaving_ = false;
 };
 
 }  // namespace moviearchive

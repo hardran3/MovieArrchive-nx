@@ -110,6 +110,7 @@ DetailActivity::DetailActivity(Movie movie)
 
 DetailActivity::~DetailActivity()
 {
+    alive_->store(false);
     if (posterToken_)
         posterToken_->alive = false;
 
@@ -239,9 +240,30 @@ void DetailActivity::play()
     if (ready_ != nullptr && linkcheck::nowMs() - ready_->takenAtMs < kPreloadMaxAgeMs)
         preload = ready_;
 
+    if (leaving_) {
+        MA_LOG("detail: play pressed twice, the player is already on its way");
+        return;
+    }
+    leaving_ = true;
+
     MA_LOG("detail: play '%s' (%s)", movie_.title.c_str(),
         preload != nullptr ? "with the checked link" : "no fresh link, the player checks again");
-    brls::Application::pushActivity(new PlayerActivity(movie_, preload));
+
+    // Hand over: this screen leaves the stack and the player takes its place,
+    // so B in the player lands on the grid and not here. It runs one frame
+    // later, so the button press that called this finishes first.
+    auto* player = new PlayerActivity(movie_, preload);
+    const std::shared_ptr<std::atomic<bool>> alive = alive_;
+    brls::sync([alive, player]() {
+        if (!alive->load()) {
+            delete player;
+            return;
+        }
+        const bool handedOver = brls::Application::popActivity(brls::TransitionAnimation::NONE,
+            [player]() { brls::Application::pushActivity(player); });
+        if (!handedOver)
+            brls::Application::pushActivity(player);
+    });
 }
 
 void DetailActivity::startCheck()
