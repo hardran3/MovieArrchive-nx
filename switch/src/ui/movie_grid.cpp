@@ -23,39 +23,52 @@ WatchBadge badgeFor(const std::map<std::string, WatchBadge>& badges, const std::
 }
 
 // A small box in a corner of the cover, with one short word in it.
-brls::Box* cornerBadge(const char* text, NVGcolor color)
+brls::Box* cornerBadge(const char* text, NVGcolor color, float fontSize, float pad, float inset,
+    brls::Label** labelOut = nullptr)
 {
     auto* box = new brls::Box(brls::Axis::ROW);
     box->setBackgroundColor(color);
     box->setCornerRadius(4.0f);
-    box->setPadding(3.0f, 6.0f, 3.0f, 6.0f);
+    box->setPadding(pad, pad * 2.0f, pad, pad * 2.0f);
     box->setPositionType(brls::PositionType::ABSOLUTE);
-    box->setPositionTop(6.0f);
-    box->setPositionRight(6.0f);
+    box->setPositionTop(inset);
+    box->setPositionRight(inset);
     box->setVisibility(brls::Visibility::GONE);
 
     auto* label = new brls::Label();
     label->setText(text);
-    label->setFontSize(12.0f);
+    label->setFontSize(fontSize);
     label->setTextColor(nvgRGB(255, 255, 255));
     box->addView(label);
+    if (labelOut != nullptr)
+        *labelOut = label;
     return box;
 }
 
 }  // namespace
 
-MovieTile::MovieTile()
+MovieTile::MovieTile(bool compact)
     : brls::Box(brls::Axis::COLUMN)
 {
+    compact_ = compact;
     setFocusable(true);
-    setWidthPercentage(100.0f / static_cast<float>(kColumns));
-    setPadding(7.0f, 7.0f, 7.0f, 7.0f);
+    setWidthPercentage(compact ? 100.0f / static_cast<float>(kHomeColumns)
+                               : 100.0f / static_cast<float>(kColumns));
+    const float upDown = compact ? 4.0f : 7.0f;
+    const float side = compact ? 6.0f : 7.0f;
+    setPadding(upDown, side, upDown, side);
+
+    const float coverWidth = compact ? kHomeCoverWidth : kCoverWidth;
+    const float coverHeight = compact ? kHomeCoverHeight : kCoverHeight;
+    const float badgeFont = compact ? 10.0f : 12.0f;
+    const float badgePad = compact ? 2.0f : 3.0f;
+    const float badgeInset = compact ? 4.0f : 6.0f;
 
     // A fixed 2:3 box, so every poster keeps the same shape. FILL keeps the
     // aspect and crops what does not fit, instead of smearing the edges.
     auto* cover = new brls::Box(brls::Axis::COLUMN);
-    cover->setWidth(kCoverWidth);
-    cover->setHeight(kCoverHeight);
+    cover->setWidth(coverWidth);
+    cover->setHeight(coverHeight);
     cover->setBackgroundColor(nvgRGBA(24, 24, 28, 255));
     cover->setCornerRadius(6.0f);
     cover->setGrow(0.0f);
@@ -70,56 +83,61 @@ MovieTile::MovieTile()
     badge_ = new brls::Box(brls::Axis::ROW);
     badge_->setBackgroundColor(nvgRGBA(176, 46, 46, 240));
     badge_->setCornerRadius(4.0f);
-    badge_->setPadding(3.0f, 6.0f, 3.0f, 6.0f);
+    badge_->setPadding(badgePad, badgePad * 2.0f, badgePad, badgePad * 2.0f);
     badge_->setPositionType(brls::PositionType::ABSOLUTE);
-    badge_->setPositionTop(6.0f);
-    badge_->setPositionLeft(6.0f);
+    badge_->setPositionTop(badgeInset);
+    badge_->setPositionLeft(badgeInset);
     badge_->setVisibility(brls::Visibility::GONE);
 
     auto* badgeText = new brls::Label();
-            badgeText->setText("YouTube");
-    badgeText->setFontSize(12.0f);
+    badgeText->setText("YouTube");
+    badgeText->setFontSize(badgeFont);
     badgeText->setTextColor(nvgRGB(255, 255, 255));
     badge_->addView(badgeText);
     cover->addView(badge_);
 
     // Seen and in progress, on the other corner: green for a finished film,
     // amber for one that was left in the middle.
-    seenBadge_ = cornerBadge("Seen", nvgRGBA(46, 140, 88, 240));
+    seenBadge_ = cornerBadge("Seen", nvgRGBA(46, 140, 88, 240), badgeFont, badgePad, badgeInset,
+        &seenText_);
     cover->addView(seenBadge_);
-    watchingBadge_ = cornerBadge("Watching", nvgRGBA(196, 132, 40, 240));
+    watchingBadge_ = cornerBadge("Watching", nvgRGBA(196, 132, 40, 240), badgeFont, badgePad,
+        badgeInset, &watchingText_);
     cover->addView(watchingBadge_);
 
     // A gold star for a favorite. It sits in the lower corner, so it covers
     // neither of the badges above it.
     star_ = new brls::Label();
     star_->setText("★");
-    star_->setFontSize(22.0f);
+    star_->setFontSize(compact ? 16.0f : 22.0f);
     star_->setTextColor(nvgRGB(255, 206, 64));
     star_->setPositionType(brls::PositionType::ABSOLUTE);
-    star_->setPositionLeft(8.0f);
-    star_->setPositionBottom(4.0f);
+    star_->setPositionLeft(compact ? 6.0f : 8.0f);
+    star_->setPositionBottom(compact ? 3.0f : 4.0f);
     star_->setVisibility(brls::Visibility::GONE);
     cover->addView(star_);
 
     addView(cover);
 
     title_ = new brls::Label();
-    title_->setFontSize(14.0f);
+    title_->setFontSize(compact ? 13.0f : 14.0f);
     title_->setSingleLine(true);
-    title_->setMarginTop(6.0f);
-    title_->setLineHeight(17.0f);
+    title_->setMarginTop(compact ? 4.0f : 6.0f);
+    title_->setLineHeight(compact ? 16.0f : 17.0f);
     addView(title_);
 
+    // On a home shelf only the title shows: one line, and three shelves fit.
     meta_ = new brls::Label();
     meta_->setFontSize(12.0f);
     meta_->setTextColor(nvgRGBA(180, 180, 186, 255));
-    addView(meta_);
 
     stats_ = new brls::Label();
     stats_->setFontSize(11.0f);
     stats_->setTextColor(nvgRGBA(150, 150, 158, 255));
-    addView(stats_);
+    if (!compact) {
+        addView(meta_);
+        addView(stats_);
+    }
 
     // A opens the detail screen, not the player: that is where the buttons and
     // the check of the link live. Play is one more press from there.

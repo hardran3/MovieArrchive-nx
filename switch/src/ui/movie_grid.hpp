@@ -21,6 +21,15 @@ constexpr float kCoverWidth = 163.0f;
 constexpr float kCoverHeight = 245.0f;
 constexpr float kRowHeight = 313.0f;
 
+// The home shelves: 10 covers across, one title line under a cover, so three
+// shelves fit on a 720 point screen (28 title + 174 cover + 20 title line +
+// 10 air).
+constexpr int kHomeColumns = 10;
+constexpr float kHomeCoverWidth = 116.0f;
+constexpr float kHomeCoverHeight = 174.0f;
+constexpr float kHomeShelfTitleHeight = 28.0f;
+constexpr float kHomeRowHeight = 232.0f;
+
 // What the app remembers about a movie, as the cover shows it.
 struct WatchBadge {
     bool watched = false;     // past 90% of the film
@@ -31,7 +40,9 @@ struct WatchBadge {
 // One cover with its title, year, likes and zap total.
 class MovieTile : public brls::Box {
 public:
-    MovieTile();
+    // Compact is the home shelf tile: smaller cover, badges and title, and no
+    // year, likes or zaps, so that 10 fit in a row and 3 rows on the screen.
+    explicit MovieTile(bool compact = false);
     ~MovieTile() override;
 
     void setMovie(const Movie& movie, const SocialCount& stats, const WatchBadge& badge = {});
@@ -51,6 +62,7 @@ private:
     void applyCoverTexture();
 
     Movie movie_;
+    bool compact_ = false;
     std::string shownTitle_, shownMeta_, shownStats_;  // text already laid out
     std::string coverPath_;   // file of the cover, empty when there is none
     int coverTexture_ = 0;    // what the image shows now
@@ -58,6 +70,8 @@ private:
     brls::Box* badge_ = nullptr;
     brls::Box* seenBadge_ = nullptr;
     brls::Box* watchingBadge_ = nullptr;
+    brls::Label* seenText_ = nullptr;
+    brls::Label* watchingText_ = nullptr;
     brls::Label* star_ = nullptr;
     brls::Label* title_ = nullptr;
     brls::Label* meta_ = nullptr;

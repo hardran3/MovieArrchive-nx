@@ -559,7 +559,7 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 ### Milestones
 
 1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one. Done. Likes and zaps often point at the same films, so the top quarter can be a small set; the row is then topped up with the next best, so it is never short.
-2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers.
+2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers. Done: `MovieTile(true)` is the compact tile and `ui/home_grid.{hpp,cpp}` holds `HomeShelfCell` and `HomeDataSource`, on a `RecyclerFrame` with 10 tiles a shelf. A shelf is 232 points (28 title + 174 cover + 20 title line + 10 air), so three fit on 720. Left and right stay inside a shelf; up and down go to the next shelf. The screens are wired in milestone 3, so this is not on the device yet.
 3. `HomeActivity` first, `LibraryActivity` pushed from it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home.
 4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade.
 5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
