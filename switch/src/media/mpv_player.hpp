@@ -27,14 +27,17 @@ public:
     // userAgent and referer are empty for a plain link and set for a YouTube
     // stream, which googlevideo refuses without them. audioUrl is only used
     // when YouTube puts the sound in its own file.
+    // startSeconds lets a film open where the viewer stopped. mpv is told
+    // before the file loads, so there is no seek after the load.
     bool start(const std::string& url, const std::string& userAgent = {},
-        const std::string& referer = {}, const std::string& audioUrl = {});
+        const std::string& referer = {}, const std::string& audioUrl = {},
+        double startSeconds = 0.0);
     void stop();
 
     // A YouTube page is not playable as it is: the player API is asked for a
     // link first. That runs on a worker thread, and tick() starts the stream
     // when the answer is in, so the UI never waits on the network.
-    void startYouTube(const std::string& videoId);
+    void startYouTube(const std::string& videoId, double startSeconds = 0.0);
     void tick();
 
     // Queues the next frame into the current framebuffer of the video context.
@@ -94,6 +97,9 @@ private:
     // ignores the "audio-file" option, and adds a track with "audio-add".
     std::string pendingAudioUrl_;
     bool audioAdded_ = false;
+    // Where the film opens. Kept through the YouTube resolve, which starts the
+    // stream later.
+    double startSeconds_ = 0.0;
     std::string resolvedError_;
     std::string resolvedQuality_;
     std::string youtubeWatchUrl_;

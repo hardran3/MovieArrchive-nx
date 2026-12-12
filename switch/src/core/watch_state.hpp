@@ -57,4 +57,14 @@ double resumePosition(const Store& store, const std::string& key);
 // Keeps the newest kMaxEntries records.
 void prune(Store& store);
 
+// The one store of the app, read from defaultPath() on first use. A missing or
+// broken file starts it empty.
+Store& sharedStore();
+
+// Unix seconds, for updatedAt.
+int64_t nowSeconds();
+
+// Prunes and writes sharedStore() to defaultPath(). Called after a change.
+bool flush();
+
 }  // namespace moviearchive::watchstate

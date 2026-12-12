@@ -1,12 +1,14 @@
 #include "activity/detail_activity.hpp"
 
 #include <atomic>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 
 #include "activity/player_activity.hpp"
 #include "core/library_model.hpp"
 #include "core/log.hpp"
+#include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 
 namespace moviearchive {
@@ -61,6 +63,21 @@ brls::Label* fact(const std::string& text, float fontSize, NVGcolor color, float
     label->setMarginTop(marginTop);
     label->setWidthPercentage(100.0f);
     return label;
+}
+
+// "12:34", or "1:02:03" for a long film.
+std::string formatTime(double seconds)
+{
+    if (seconds < 0.0)
+        seconds = 0.0;
+    const int total = static_cast<int>(seconds);
+    char text[16];
+    if (total >= 3600)
+        std::snprintf(text, sizeof(text), "%d:%02d:%02d", total / 3600, (total / 60) % 60,
+            total % 60);
+    else
+        std::snprintf(text, sizeof(text), "%d:%02d", total / 60, total % 60);
+    return text;
 }
 
 std::string joinGenres(const std::vector<std::string>& genres)
@@ -180,11 +197,18 @@ brls::View* DetailActivity::createContentView()
     row->addView(column);
     root->addView(row);
 
+    // Where this film stops, when the viewer left it in the middle.
+    key_ = watchstate::keyFor(movie_);
+    resume_ = watchstate::resumePosition(watchstate::sharedStore(), key_);
+
     // The buttons.
     auto* buttons = new brls::Box(brls::Axis::ROW);
     buttons->setMarginTop(kButtonGap);
     buttons->setAlignItems(brls::AlignItems::CENTER);
-    buttons->addView(hintButton("switch_button_a", "Play", [this]() { play(); }));
+    const std::string playText = resume_ > 0.0 ? "Continue at " + formatTime(resume_) : "Play";
+    buttons->addView(hintButton("switch_button_a", playText, [this]() { play(); }));
+    if (resume_ > 0.0)
+        buttons->addView(hintButton("switch_button_x", "Start over", [this]() { play(true); }));
     buttons->addView(hintButton("switch_button_b", "Back",
         []() { brls::Application::popActivity(); }));
     root->addView(buttons);
@@ -206,6 +230,12 @@ brls::View* DetailActivity::createContentView()
         play();
         return true;
     });
+    if (resume_ > 0.0) {
+        root->registerAction("Start over", brls::BUTTON_X, [this](brls::View*) {
+            play(true);
+            return true;
+        });
+    }
     root->registerAction("Back", brls::BUTTON_B, [](brls::View*) {
         brls::Application::popActivity();
         return true;
@@ -223,7 +253,7 @@ void DetailActivity::onContentAvailable()
         brls::Application::giveFocus(rootView_);
 }
 
-void DetailActivity::play()
+void DetailActivity::play(bool fromStart)
 {
     if (movie_.isYouTube && movie_.youtubeId.empty()) {
         showMessage("This note links a YouTube page, but the video id is missing.");
@@ -246,13 +276,28 @@ void DetailActivity::play()
     }
     leaving_ = true;
 
-    MA_LOG("detail: play '%s' (%s)", movie_.title.c_str(),
-        preload != nullptr ? "with the checked link" : "no fresh link, the player checks again");
+    // Start over forgets the saved place, so a later close stores the new one.
+    double startSeconds = resume_;
+    if (fromStart) {
+        startSeconds = 0.0;
+        if (!key_.empty()) {
+            watchstate::Entry& entry = watchstate::findOrAdd(
+                watchstate::sharedStore(), key_, watchstate::nowSeconds());
+            entry.position = 0.0;
+            entry.watched = false;
+            watchstate::flush();
+            MA_LOG("watch: start over for '%s', the saved place is cleared", movie_.title.c_str());
+        }
+    }
+
+    MA_LOG("detail: play '%s' (%s, from %.0f s)", movie_.title.c_str(),
+        preload != nullptr ? "with the checked link" : "no fresh link, the player checks again",
+        startSeconds);
 
     // Hand over: this screen leaves the stack and the player takes its place,
     // so B in the player lands on the grid and not here. It runs one frame
     // later, so the button press that called this finishes first.
-    auto* player = new PlayerActivity(movie_, preload);
+    auto* player = new PlayerActivity(movie_, preload, startSeconds);
     const std::shared_ptr<std::atomic<bool>> alive = alive_;
     brls::sync([alive, player]() {
         if (!alive->load()) {

@@ -40,7 +40,7 @@ double getDoubleProperty(mpv_handle* mpv, const char* name)
 MpvPlayer::~MpvPlayer() { stop(); }
 
 bool MpvPlayer::start(const std::string& url, const std::string& userAgent,
-    const std::string& referer, const std::string& audioUrl)
+    const std::string& referer, const std::string& audioUrl, double startSeconds)
 {
     stop();
     httpstream::setRequestHeaders(userAgent, referer);
@@ -82,6 +82,16 @@ bool MpvPlayer::start(const std::string& url, const std::string& userAgent,
     // We render without waiting for the target time, so let mpv not plan for it.
     mpv_set_option_string(mpv_, "video-timing-offset", "0");
 
+    // Start where the viewer stopped. "start" is read when the file loads, so
+    // the first picture is at the saved place and no seek follows.
+    startSeconds_ = startSeconds > 0.0 ? startSeconds : 0.0;
+    if (startSeconds_ > 0.0) {
+        const std::string startOption = std::to_string(startSeconds_);
+        const int startResult = mpv_set_option_string(mpv_, "start", startOption.c_str());
+        MA_LOG("mpv: start at %.1f s -> %d (%s)", startSeconds_, startResult,
+            mpv_error_string(startResult));
+    }
+
     MA_STEP("mpv: initialize");
     if (mpv_initialize(mpv_) < 0) {
         error_ = "mpv_initialize failed";
@@ -120,9 +130,11 @@ bool MpvPlayer::start(const std::string& url, const std::string& userAgent,
     return true;
 }
 
-void MpvPlayer::startYouTube(const std::string& videoId)
+void MpvPlayer::startYouTube(const std::string& videoId, double startSeconds)
 {
     stop();
+    // The stream starts when the link is resolved, and it starts at this place.
+    startSeconds_ = startSeconds > 0.0 ? startSeconds : 0.0;
     if (videoId.empty()) {
         error_ = "YouTube: no video id in this note";
         setStatus(error_);
@@ -184,7 +196,8 @@ void MpvPlayer::checkResolved()
         return;
     }
 
-    if (!start(url, userAgent.empty() ? youtube::userAgent() : userAgent, watch, audioUrl))
+    const double startAt = startSeconds_;
+    if (!start(url, userAgent.empty() ? youtube::userAgent() : userAgent, watch, audioUrl, startAt))
         return;  // start() has logged the reason, and the overlay shows it
 
     setStatus(quality.empty() ? "YouTube" : "YouTube: " + quality);
@@ -232,6 +245,7 @@ void MpvPlayer::stop()
     firstFrameLogged_ = false;
     pendingAudioUrl_.clear();
     audioAdded_ = false;
+    startSeconds_ = 0.0;
 }
 
 bool MpvPlayer::ensureRenderContext(DkDevice device)

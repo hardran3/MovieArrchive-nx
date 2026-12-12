@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
 #include <sys/stat.h>
 
 namespace moviearchive::watchstate {
@@ -203,6 +204,26 @@ double resumePosition(const Store& store, const std::string& key)
     if (entry->duration > 0.0 && entry->position > entry->duration * kWatchedFraction)
         return 0.0;
     return entry->position;
+}
+
+Store& sharedStore()
+{
+    static Store store;
+    static bool read = false;
+    if (!read) {
+        read = true;  // one try only: a broken file stays an empty store
+        load(defaultPath(), store);
+    }
+    return store;
+}
+
+int64_t nowSeconds() { return static_cast<int64_t>(std::time(nullptr)); }
+
+bool flush()
+{
+    Store& store = sharedStore();
+    prune(store);
+    return save(defaultPath(), store);
 }
 
 void prune(Store& store)

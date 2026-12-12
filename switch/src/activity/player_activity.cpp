@@ -5,13 +5,20 @@
 #include <deko3d.h>
 
 #include <atomic>
+#include <functional>
 
 #include "core/log.hpp"
+#include "core/watch_state.hpp"
 #include "media/mpv_player.hpp"
 #include "ui/player_overlay.hpp"
 
 namespace moviearchive {
 namespace {
+
+// The place is written every this many ms of play, and once on close.
+constexpr double kSaveIntervalMs = 20000.0;
+// Past this part of the film it counts as seen.
+constexpr double kWatchedMarkFraction = 0.9;
 
 // mpv draws into the framebuffer of this frame, before nanovg draws the UI.
 // The view only decides when mpv may write, so it paints nothing itself.
@@ -38,6 +45,10 @@ public:
         // Starts mpv once a YouTube link is resolved. It never waits: the
         // answer comes from a worker thread.
         player_->tick();
+
+        // Lets the screen write the place now and then.
+        if (onTick)
+            onTick();
 
         if (!player_->running()) {
             // No picture yet; the overlay still has the state to show.
@@ -72,6 +83,8 @@ public:
             overlay_->refresh();
     }
 
+    std::function<void()> onTick;
+
 private:
     MpvPlayer* player_ = nullptr;
     PlayerOverlay* overlay_ = nullptr;
@@ -100,19 +113,29 @@ void keepScreenAwake(bool awake)
 struct PlayerActivity::State {
     Movie movie;
     std::shared_ptr<const linkcheck::Preload> preload;
+    double startSeconds = 0.0;
+    std::string key;  // record in state.json
+    double lastSaveMs = 0.0;
     MpvPlayer player;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 };
 
-PlayerActivity::PlayerActivity(Movie movie, std::shared_ptr<const linkcheck::Preload> preload)
+PlayerActivity::PlayerActivity(Movie movie, std::shared_ptr<const linkcheck::Preload> preload,
+    double startSeconds)
     : state_(std::make_shared<State>())
 {
     state_->movie = std::move(movie);
     state_->preload = std::move(preload);
+    state_->startSeconds = startSeconds;
+    state_->key = watchstate::keyFor(state_->movie);
+    state_->lastSaveMs = linkcheck::nowMs();
+    MA_LOG("watch: key '%s', start at %.0f s", state_->key.c_str(), startSeconds);
 }
 
 PlayerActivity::~PlayerActivity()
 {
+    // The last place must be read while mpv is still open.
+    saveProgress(true);
     state_->alive->store(false);
     state_->player.stop();
     keepScreenAwake(false);
@@ -134,6 +157,7 @@ brls::View* PlayerActivity::createContentView()
     auto* video = new VideoView(&state->player, overlay);
 
     // The video fills the screen; the overlay floats above it.
+    video->onTick = [this]() { saveProgress(false); };
     root->addView(video);
     root->addView(overlay);
 
@@ -142,11 +166,12 @@ brls::View* PlayerActivity::createContentView()
         const linkcheck::Preload& ready = *state->preload;
         MA_LOG("player: checked link, %.0f s old (%s)",
             (linkcheck::nowMs() - ready.takenAtMs) / 1000.0, ready.quality.c_str());
-        if (!state->player.start(ready.url, ready.userAgent, ready.referer, ready.audioUrl))
+        if (!state->player.start(ready.url, ready.userAgent, ready.referer, ready.audioUrl,
+                state->startSeconds))
             MA_LOG("player: cannot start: %s", state->player.error().c_str());
-    } else if (movie.isYouTube && !movie.youtubeId.empty())
-        state->player.startYouTube(movie.youtubeId);
-    else if (!state->player.start(movie.videoUrl))
+    } else if (movie.isYouTube && !movie.youtubeId.empty()) {
+        state->player.startYouTube(movie.youtubeId, state->startSeconds);
+    } else if (!state->player.start(movie.videoUrl, {}, {}, {}, state->startSeconds))
         MA_LOG("player: cannot start: %s", state->player.error().c_str());
 
     // Every button shows the overlay again and restarts its hide timer.
@@ -190,6 +215,43 @@ brls::View* PlayerActivity::createContentView()
 
     MA_LOG("player: opening '%s' %s", movie.title.c_str(), movie.videoUrl.c_str());
     return root;
+}
+
+void PlayerActivity::saveProgress(bool force)
+{
+    if (state_ == nullptr || state_->key.empty())
+        return;
+
+    MpvPlayer& player = state_->player;
+    if (!player.loaded())
+        return;
+
+    const double position = player.position();
+    const double duration = player.duration();
+    if (position < 1.0)
+        return;
+
+    const double now = linkcheck::nowMs();
+    if (!force && now < state_->lastSaveMs + kSaveIntervalMs)
+        return;
+    state_->lastSaveMs = now;
+
+    watchstate::Store& store = watchstate::sharedStore();
+    watchstate::Entry& entry = watchstate::findOrAdd(
+        store, state_->key, watchstate::nowSeconds());
+    entry.duration = duration;
+
+    if (duration > 0.0 && position >= duration * kWatchedMarkFraction) {
+        entry.watched = true;
+        entry.position = 0.0;
+        MA_LOG("watch: '%s' is seen (%.0f of %.0f s)", state_->movie.title.c_str(), position,
+            duration);
+    } else {
+        entry.position = position;
+        MA_LOG("watch: '%s' at %.0f of %.0f s%s", state_->movie.title.c_str(), position, duration,
+            force ? " (saved on close)" : "");
+    }
+    watchstate::flush();
 }
 
 void PlayerActivity::onContentAvailable()

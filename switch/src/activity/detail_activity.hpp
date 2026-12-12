@@ -28,7 +28,7 @@ private:
     struct PosterToken;
     struct CheckToken;
 
-    void play();
+    void play(bool fromStart = false);
     void loadCover(const std::string& url);
     void showMessage(const std::string& text);
     void setStatus(const std::string& text, bool bad);
@@ -46,6 +46,10 @@ private:
     std::thread checker_;
     // The checked link, kept for the player while it is fresh.
     std::shared_ptr<const linkcheck::Preload> ready_;
+
+    // The saved place, when there is one worth going back to.
+    std::string key_;
+    double resume_ = 0.0;
 
     // The handover to the player runs one frame later; dead means this screen
     // went away first.
