@@ -18,12 +18,12 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
     -o build/library_cache_test library_cache_test.cpp \
-    ../src/core/library_cache.cpp
+    ../src/core/library_cache.cpp ../src/core/safe_write.cpp
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
     -o build/watch_state_test watch_state_test.cpp \
-    ../src/core/watch_state.cpp
+    ../src/core/watch_state.cpp ../src/core/safe_write.cpp
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
@@ -33,7 +33,7 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
     -o build/home_sections_test home_sections_test.cpp \
-    ../src/core/home_sections.cpp ../src/core/watch_state.cpp
+    ../src/core/home_sections.cpp ../src/core/watch_state.cpp ../src/core/safe_write.cpp
 
 ./build/parser_test
 ./build/library_cache_test

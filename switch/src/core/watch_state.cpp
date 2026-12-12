@@ -2,6 +2,8 @@
 
 #include <json.hpp>
 
+#include "core/safe_write.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdio>
@@ -19,25 +21,6 @@ constexpr int kFormatVersion = 1;
 // Why the last save() gave up, for the log. A save that fails in silence loses
 // every place the viewer left.
 std::string gLastSaveError;
-
-void makeParentDirectories(const std::string& path)
-{
-    const size_t lastSlash = path.rfind('/');
-    if (lastSlash == std::string::npos || lastSlash == 0)
-        return;
-
-    size_t start = 0;
-    while (start <= lastSlash) {
-        const size_t slash = path.find('/', start);
-        if (slash == std::string::npos || slash > lastSlash)
-            break;
-
-        const std::string current = path.substr(0, slash);
-        if (!current.empty() && current.back() != ':')
-            mkdir(current.c_str(), 0777);
-        start = slash + 1;
-    }
-}
 
 std::string stringField(const Json& j, const char* name)
 {
@@ -138,7 +121,6 @@ bool load(const std::string& path, Store& out)
 
 bool save(const std::string& path, const Store& store)
 {
-    makeParentDirectories(path);
     gLastSaveError.clear();
 
     Json j;
@@ -155,44 +137,9 @@ bool save(const std::string& path, const Store& store)
         j["entries"].push_back(std::move(item));
     }
 
-    const std::string text = j.dump();
-    const std::string temp = path + ".tmp";
-    std::FILE* file = std::fopen(temp.c_str(), "wb");
-    if (file == nullptr) {
-        gLastSaveError = "cannot open " + temp;
-        return false;
-    }
-
-    const size_t written = std::fwrite(text.data(), 1, text.size(), file);
-    std::fclose(file);
-
-    if (written != text.size()) {
-        std::remove(temp.c_str());
-        gLastSaveError = "short write to " + temp;
-        return false;
-    }
-
-    // The file service of the console refuses to rename a file onto one that is
-    // already there, so the old file goes first. The state is small, so this
-    // costs one write.
-    std::remove(path.c_str());
-    if (std::rename(temp.c_str(), path.c_str()) == 0)
-        return true;
-
-    // Still refused: write the file straight, so the place is not lost.
-    std::remove(temp.c_str());
-    std::FILE* direct = std::fopen(path.c_str(), "wb");
-    if (direct == nullptr) {
-        gLastSaveError = "cannot open " + path;
-        return false;
-    }
-    const size_t again = std::fwrite(text.data(), 1, text.size(), direct);
-    std::fclose(direct);
-    if (again != text.size()) {
-        gLastSaveError = "short write to " + path;
-        return false;
-    }
-    return true;
+    // The same write that library.json uses: the old file goes first, and a
+    // refused rename falls back to a plain write, so a place is not lost.
+    return safewrite::writeText(path, j.dump(), &gLastSaveError);
 }
 
 const Entry* find(const Store& store, const std::string& key)

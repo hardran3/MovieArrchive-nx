@@ -42,8 +42,9 @@ std::string keyFor(const Movie& movie);
 // empty, so the app starts with a clean store.
 bool load(const std::string& path, Store& out);
 
-// Writes to <path>.tmp, then puts it in place of <path>. The card can lose
-// power mid write. A save that fails says why through lastSaveError().
+// Writes to <path>.tmp, then puts it in place of <path> with safewrite, so a
+// file that is already there is replaced and not kept. The card can lose power
+// mid write. A save that fails says why through lastSaveError().
 bool save(const std::string& path, const Store& store);
 
 // Why the last save() failed: empty after a save that worked.

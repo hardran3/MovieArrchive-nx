@@ -100,6 +100,21 @@ int main()
     assert(librarycache::describeAge(1, 172801) == "2 d ago");
     std::printf("cache: age text\n");
 
+    // A second save over the file that is there keeps the new list. The console
+    // refuses a rename onto an existing file, so this is the case that matters.
+    librarycache::Snapshot second;
+    second.movies = {makeMovie("e", "Echo", 400, 2)};
+    second.newestNote = 400;
+    second.savedAt = 2000;
+    assert(librarycache::save(path, second));
+    librarycache::Snapshot reloaded;
+    assert(librarycache::load(path, reloaded));
+    assert(reloaded.movies.size() == 1);
+    assert(reloaded.movies[0].id == "e");
+    assert(reloaded.movies[0].title == "Echo");
+    assert(reloaded.savedAt == 2000);
+    std::printf("cache: a second save over the old file keeps the new list\n");
+
     // A broken file must not take the app down.
     std::FILE* broken = std::fopen(path.c_str(), "wb");
     assert(broken != nullptr);

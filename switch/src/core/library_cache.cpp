@@ -2,6 +2,8 @@
 
 #include <json.hpp>
 
+#include "core/safe_write.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
@@ -14,26 +16,6 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr int kFormatVersion = 1;
-
-void makeParentDirectories(const std::string& path)
-{
-    const size_t lastSlash = path.rfind('/');
-    if (lastSlash == std::string::npos || lastSlash == 0)
-        return;
-
-    std::string current;
-    size_t start = 0;
-    while (start <= lastSlash) {
-        const size_t slash = path.find('/', start);
-        if (slash == std::string::npos || slash > lastSlash)
-            break;
-
-        current = path.substr(0, slash);
-        if (!current.empty() && current.back() != ':')
-            mkdir(current.c_str(), 0777);
-        start = slash + 1;
-    }
-}
 
 Json movieToJson(const Movie& movie)
 {
@@ -190,8 +172,6 @@ bool load(const std::string& path, Snapshot& out)
 
 bool save(const std::string& path, const Snapshot& snapshot)
 {
-    makeParentDirectories(path);
-
     Json j;
     j["v"] = kFormatVersion;
     j["savedAt"] = snapshot.savedAt;
@@ -203,27 +183,10 @@ bool save(const std::string& path, const Snapshot& snapshot)
         movies.push_back(movieToJson(movie));
     j["movies"] = std::move(movies);
 
-    const std::string tmpPath = path + ".tmp";
-    std::FILE* file = std::fopen(tmpPath.c_str(), "wb");
-    if (file == nullptr)
-        return false;
-
-    const std::string text = j.dump();
-    const size_t written = std::fwrite(text.data(), 1, text.size(), file);
-    const bool flushed = std::fflush(file) == 0;
-    std::fclose(file);
-
-    if (written != text.size() || !flushed) {
-        remove(tmpPath.c_str());
-        return false;
-    }
-
-    remove(path.c_str());
-    if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
-        remove(tmpPath.c_str());
-        return false;
-    }
-    return true;
+    // The same write that state.json uses: the old file goes first, and a
+    // refused rename falls back to a plain write. A file that is there keeps
+    // the file if the new one cannot be put in its place.
+    return safewrite::writeText(path, j.dump(), nullptr);
 }
 
 void merge(const Snapshot& older, Snapshot& newer)

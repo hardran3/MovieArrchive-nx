@@ -30,7 +30,9 @@ bool offlineMode();
 // empty, so the app only has to fall back to the network.
 bool load(const std::string& path, Snapshot& out);
 
-// Writes to <path>.tmp, then renames. The card can lose power mid write.
+// Writes to <path>.tmp, then puts it in place of <path>. The card can lose
+// power mid write. It uses the same write as state.json: the old file goes
+// first, and a refused rename falls back to a plain write.
 bool save(const std::string& path, const Snapshot& snapshot);
 
 // Adds the movies and profiles that `newer` does not have yet. On the same id

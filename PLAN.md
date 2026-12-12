@@ -579,6 +579,15 @@ Two faults came from the scrolling frame, not from the shelves:
 
 `save()` now removes the old file before the rename, and writes the file straight if the rename is still refused. A failed save is no longer silent: `watchstate::lastSaveError()` says what went wrong, and the player and the detail screen log `watch: the state file did not save (...)`. `tests/watch_state_test.cpp` checks that a second save over an existing file keeps the new place.
 
+### One write for every file (2026-12-12, after the state file)
+
+The same write was in two more places, and one of them mattered just as much:
+
+- `library_cache::save()` (the `library.json` that grows with every new film) did remove the old file first, but if the rename was refused after that, it deleted the temp file and returned false: `library.json` was gone and the new list never landed. The caller did log `cache: cannot write`, so it was not silent, but a refresh could lose the cache.
+- `cover_cache.cpp` renamed its `.part` file onto the cover without removing the cover that was there. A cover that had to be fetched again (an empty or cut file) was never replaced, and the `.part` was thrown away.
+
+`core/safe_write.{hpp,cpp}` now holds the one write: text to `<path>.tmp`, the old file removed, the rename, then a plain write if the rename is still refused, and a reason on failure. `watch_state::save()` and `library_cache::save()` both call `safewrite::writeText()`, so the two files cannot drift apart. `cover_cache` keeps its own copy step for the binary bytes: it removes the old cover, renames, and reads the `.part` into the cover if the rename is refused. `tests/library_cache_test.cpp` checks that a second save over an existing file keeps the new list.
+
 ### One any-input check (2026-12-12)
 
 `ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
