@@ -99,14 +99,16 @@ void keepScreenAwake(bool awake)
 
 struct PlayerActivity::State {
     Movie movie;
+    std::shared_ptr<const linkcheck::Preload> preload;
     MpvPlayer player;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 };
 
-PlayerActivity::PlayerActivity(Movie movie)
+PlayerActivity::PlayerActivity(Movie movie, std::shared_ptr<const linkcheck::Preload> preload)
     : state_(std::make_shared<State>())
 {
     state_->movie = std::move(movie);
+    state_->preload = std::move(preload);
 }
 
 PlayerActivity::~PlayerActivity()
@@ -135,7 +137,14 @@ brls::View* PlayerActivity::createContentView()
     root->addView(video);
     root->addView(overlay);
 
-    if (movie.isYouTube && !movie.youtubeId.empty())
+    if (state->preload != nullptr && !state->preload->url.empty()) {
+        // The detail screen checked this link moments ago: go straight to it.
+        const linkcheck::Preload& ready = *state->preload;
+        MA_LOG("player: checked link, %.0f s old (%s)",
+            (linkcheck::nowMs() - ready.takenAtMs) / 1000.0, ready.quality.c_str());
+        if (!state->player.start(ready.url, ready.userAgent, ready.referer, ready.audioUrl))
+            MA_LOG("player: cannot start: %s", state->player.error().c_str());
+    } else if (movie.isYouTube && !movie.youtubeId.empty())
         state->player.startYouTube(movie.youtubeId);
     else if (!state->player.start(movie.videoUrl))
         MA_LOG("player: cannot start: %s", state->player.error().c_str());

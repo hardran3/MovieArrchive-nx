@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <functional>
+#include <mutex>
 
 #include "activity/player_activity.hpp"
 #include "core/library_model.hpp"
@@ -16,8 +17,12 @@ namespace {
 constexpr float kPadTop = 30.0f;
 constexpr float kPadBottom = 24.0f;
 constexpr float kSidePad = 36.0f;
-constexpr float kButtonHeight = 42.0f;  // 8 + 26 + 8, the hint boxes
+// The hint boxes (8 + 26 + 8) and the line of text under them.
+constexpr float kButtonHeight = 70.0f;
 constexpr float kButtonGap = 22.0f;
+
+// A checked link is used by the player only while it is this young.
+constexpr double kPreloadMaxAgeMs = 30000.0;
 
 // Same look as the header buttons of the library: icon, text, a light box.
 brls::Box* hintButton(const char* iconName, const std::string& text,
@@ -88,6 +93,16 @@ struct DetailActivity::PosterToken {
     brls::Image* image = nullptr;
 };
 
+// The check runs on its own thread and hands its answer back through this, so
+// a closed screen never touches a dead label.
+struct DetailActivity::CheckToken {
+    std::atomic<bool> alive { true };
+    std::atomic<bool> cancelled { false };
+    DetailActivity* owner = nullptr;
+    std::mutex mutex;
+    linkcheck::Result result;
+};
+
 DetailActivity::DetailActivity(Movie movie)
     : movie_(std::move(movie))
 {
@@ -97,6 +112,12 @@ DetailActivity::~DetailActivity()
 {
     if (posterToken_)
         posterToken_->alive = false;
+
+    // Stop the check, and wait for it: its curl transfer ends at the next byte.
+    if (checkToken_)
+        checkToken_->alive = false;
+    if (checker_.joinable())
+        checker_.join();
 }
 
 brls::View* DetailActivity::createContentView()
@@ -167,6 +188,14 @@ brls::View* DetailActivity::createContentView()
         []() { brls::Application::popActivity(); }));
     root->addView(buttons);
 
+    // What the check found: the place where a bad link says why.
+    statusLabel_ = new brls::Label();
+    statusLabel_->setText("Checking the link");
+    statusLabel_->setFontSize(15.0f);
+    statusLabel_->setTextColor(nvgRGBA(170, 170, 178, 255));
+    statusLabel_->setMarginTop(8.0f);
+    root->addView(statusLabel_);
+
     loadCover(movie_.coverImage);
 
     root->setFocusable(true);
@@ -182,6 +211,7 @@ brls::View* DetailActivity::createContentView()
     });
 
     rootView_ = root;
+    startCheck();
     MA_LOG("detail: open '%s' (%zu genres)", movie_.title.c_str(), movie_.genres.size());
     return root;
 }
@@ -203,8 +233,62 @@ void DetailActivity::play()
         return;
     }
 
-    MA_LOG("detail: play '%s'", movie_.title.c_str());
-    brls::Application::pushActivity(new PlayerActivity(movie_));
+    // A checked link saves the resolve, but only while it is fresh: the video
+    // servers give a link a short life.
+    std::shared_ptr<const linkcheck::Preload> preload;
+    if (ready_ != nullptr && linkcheck::nowMs() - ready_->takenAtMs < kPreloadMaxAgeMs)
+        preload = ready_;
+
+    MA_LOG("detail: play '%s' (%s)", movie_.title.c_str(),
+        preload != nullptr ? "with the checked link" : "no fresh link, the player checks again");
+    brls::Application::pushActivity(new PlayerActivity(movie_, preload));
+}
+
+void DetailActivity::startCheck()
+{
+    checkToken_ = std::make_shared<CheckToken>();
+    checkToken_->owner = this;
+
+    const std::shared_ptr<CheckToken> token = checkToken_;
+    const Movie movie = movie_;
+    checker_ = std::thread([token, movie]() {
+        linkcheck::Result result = linkcheck::check(movie, &token->cancelled);
+        if (token->cancelled.load() || !token->alive.load())
+            return;
+        {
+            std::lock_guard<std::mutex> lock(token->mutex);
+            token->result = result;
+        }
+        brls::sync([token]() {
+            if (!token->alive.load() || token->owner == nullptr)
+                return;
+            token->owner->showCheckResult();
+        });
+    });
+}
+
+void DetailActivity::showCheckResult()
+{
+    linkcheck::Result result;
+    {
+        std::lock_guard<std::mutex> lock(checkToken_->mutex);
+        result = checkToken_->result;
+    }
+
+    if (result.ok)
+        ready_ = std::make_shared<const linkcheck::Preload>(result.preload);
+
+    setStatus(result.status, !result.ok);
+    if (!result.ok)
+        MA_LOG("detail: link check failed: %s", result.status.c_str());
+}
+
+void DetailActivity::setStatus(const std::string& text, bool bad)
+{
+    if (statusLabel_ == nullptr)
+        return;
+    statusLabel_->setText(text.empty() ? "Checking the link" : text);
+    statusLabel_->setTextColor(bad ? nvgRGBA(232, 150, 150, 255) : nvgRGBA(170, 170, 178, 255));
 }
 
 void DetailActivity::showMessage(const std::string& text)

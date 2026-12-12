@@ -1,17 +1,21 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <string>
+#include <thread>
 
 #include <borealis.hpp>
 
 #include "core/movie.hpp"
+#include "media/link_check.hpp"
 
 namespace moviearchive {
 
-// Shows one note: the cover, the title, the facts about it, and the buttons.
-// A opens the player, B goes back to the grid. The check of the link and the
-// options for resume and favorites come here in later steps.
+// Shows one note: the cover, the title, the facts about it, the buttons, and
+// the state of the link check. A opens the player, B goes back to the grid.
+// While the screen is open one worker checks the link, so Play starts at once
+// and a bad link says why.
 class DetailActivity : public brls::Activity {
 public:
     explicit DetailActivity(Movie movie);
@@ -22,15 +26,26 @@ public:
 
 private:
     struct PosterToken;
+    struct CheckToken;
 
     void play();
     void loadCover(const std::string& url);
     void showMessage(const std::string& text);
+    void setStatus(const std::string& text, bool bad);
+    void startCheck();
+    void showCheckResult();
 
     Movie movie_;
     brls::View* rootView_ = nullptr;
     brls::Image* cover_ = nullptr;
+    brls::Label* statusLabel_ = nullptr;
     std::shared_ptr<PosterToken> posterToken_;
+
+    // The check: one worker, one answer.
+    std::shared_ptr<CheckToken> checkToken_;
+    std::thread checker_;
+    // The checked link, kept for the player while it is fresh.
+    std::shared_ptr<const linkcheck::Preload> ready_;
 };
 
 }  // namespace moviearchive
