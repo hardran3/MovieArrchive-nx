@@ -370,6 +370,17 @@ Order: 1, 2, 3, 4 (A), check on the device, then 5 and 6 (B).
 - Live streams and Shorts: live HLS has no end and a moving playlist. First make on-demand work, then look at live.
 - Their code is GPL-3. Write our own; do not copy their files.
 
+### Stream fixes after the review (2026-12-12)
+
+The code review found two defects in `media/curl_stream.cpp` that no device run had reached.
+
+1. **The window could grow.** When a learned address failed after a trim, `window.resize(windowAtRequest)` put empty bytes in the middle of the video. It now cuts back only, never grows.
+2. **An empty piece could loop for ever.** A `206` answer with no bytes counted as success, so the stream asked for the same place again with no limit. An empty piece now costs a retry (`stream: empty piece at N, asking again (k)`), and after `kMaxRetries` the stream fails with `stream: empty piece at N after 6 tries, giving up`.
+
+Two older sentences in this section are out of date. mpv plays the sound through `audio-add <url> select` after `MPV_EVENT_FILE_LOADED`, not through `audio-file` (this mpv ignores that option). And the 03:39 log showed no `302` on later pieces, because the address learned from the first redirect is reused.
+
+Still open from the review: the ring buffer in place of the vector, a host test for the stream itself, and a height limit on the progressive picker.
+
 ## 6b. Debugging
 
 - Every run writes `sdmc:/switch/MovieArchive/moviearchive.log` (rotated to `.old` at 512 KB).

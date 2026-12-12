@@ -271,7 +271,11 @@ void pump(Stream* stream)
             // and go back to the address the player gave us.
             stream->target.clear();
             stream->targetFailures++;
-            stream->window.resize(stream->windowAtRequest);
+            // Cut back only what this request added: the window may have been
+            // trimmed while it ran, and growing it would put empty bytes in
+            // the middle of the video.
+            if (stream->window.size() > stream->windowAtRequest)
+                stream->window.resize(stream->windowAtRequest);
             stream->failed = false;
             stream->needsNext = true;
             MA_LOG("stream: learned address failed (http %ld), back to the given one", status);
@@ -325,7 +329,27 @@ void pump(Stream* stream)
                 static_cast<long long>(windowEnd), static_cast<long long>(stream->chunkRead),
                 curl_easy_strerror(message->data.result), status);
         } else if (!stream->failed) {
-            if (pastEnd || stream->totalBytes <= 0 || windowEnd >= stream->totalBytes) {
+            // The server answered but sent nothing. Asking for the same offset
+            // again without a limit would spin at full speed for ever, so an
+            // empty piece counts against the retry budget too.
+            const bool emptyPiece = stream->chunkRead == 0 && !pastEnd
+                && stream->totalBytes > 0 && windowEnd < stream->totalBytes;
+            if (emptyPiece) {
+                stream->retries++;
+                if (stream->retries > kMaxRetries) {
+                    stream->failed = true;
+                    if (!stream->loggedError) {
+                        stream->loggedError = true;
+                        MA_LOG("stream: empty piece at %lld after %d tries, giving up (http %ld)",
+                            static_cast<long long>(windowEnd), stream->retries - 1, status);
+                    }
+                } else {
+                    MA_LOG("stream: empty piece at %lld, asking again (%d)",
+                        static_cast<long long>(windowEnd), stream->retries);
+                    stream->needsNext = true;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                }
+            } else if (pastEnd || stream->totalBytes <= 0 || windowEnd >= stream->totalBytes) {
                 // No size in the answer means no way to ask for more: the
                 // piece that arrived is all there is.
                 stream->finished = true;
