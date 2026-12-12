@@ -379,7 +379,7 @@ The code review found two defects in `media/curl_stream.cpp` that no device run 
 
 Two older sentences in this section are out of date. mpv plays the sound through `audio-add <url> select` after `MPV_EVENT_FILE_LOADED`, not through `audio-file` (this mpv ignores that option). And the 03:39 log showed no `302` on later pieces, because the address learned from the first redirect is reused.
 
-Still open from the review: the ring buffer in place of the vector, a host test for the stream itself, and a height limit on the progressive picker.
+Done since the review: the fixed ring block (`ByteRing` in `curl_stream.cpp`: 34 MiB, allocated once when the stream opens, a trim moves an index and copies nothing) in place of the growing vector, and the height limit on the progressive picker. Still open: a host test for the stream itself.
 
 ## 6b. Debugging
 

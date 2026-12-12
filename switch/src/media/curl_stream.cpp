@@ -36,6 +36,86 @@ double nowMs()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// The downloaded bytes live in one fixed block, allocated once when the stream
+// opens. A trim moves an index and not the bytes, so the reader thread never
+// copies megabytes, and the block never grows.
+struct ByteRing {
+    std::vector<char> buf;
+    size_t head = 0;   // where the first byte sits in buf
+    size_t used = 0;   // bytes held
+    int64_t base = 0;  // file offset of the first byte held
+
+    void reserve(size_t bytes)
+    {
+        buf.assign(bytes, 0);
+        head = 0;
+        used = 0;
+        base = 0;
+    }
+
+    size_t size() const { return used; }
+    bool empty() const { return used == 0; }
+    size_t room() const { return buf.size() - used; }
+    int64_t begin() const { return base; }
+    int64_t end() const { return base + static_cast<int64_t>(used); }
+
+    // Adds what fits and says how much it took.
+    size_t append(const char* data, size_t n)
+    {
+        if (buf.empty())
+            return 0;
+        n = std::min(n, room());
+        const size_t tail = (head + used) % buf.size();
+        const size_t first = std::min(n, buf.size() - tail);
+        std::memcpy(buf.data() + tail, data, first);
+        if (n > first)
+            std::memcpy(buf.data(), data + first, n - first);
+        used += n;
+        return n;
+    }
+
+    // Copies n bytes that start at file offset pos. The caller makes sure that
+    // they are all there.
+    size_t copyFrom(int64_t pos, char* out, size_t n) const
+    {
+        if (buf.empty() || pos < base)
+            return 0;
+        const size_t index = (head + static_cast<size_t>(pos - base)) % buf.size();
+        const size_t first = std::min(n, buf.size() - index);
+        std::memcpy(out, buf.data() + index, first);
+        if (n > first)
+            std::memcpy(out + first, buf.data(), n - first);
+        return n;
+    }
+
+    void dropFront(size_t n)
+    {
+        n = std::min(n, used);
+        head = (head + n) % (buf.empty() ? 1 : buf.size());
+        used -= n;
+        base += static_cast<int64_t>(n);
+    }
+
+    void clear(int64_t newBase)
+    {
+        head = 0;
+        used = 0;
+        base = newBase;
+    }
+
+    // Drops everything above fileEnd, for a request that must be undone.
+    void truncateTo(int64_t fileEnd)
+    {
+        if (fileEnd >= end())
+            return;
+        if (fileEnd <= base) {
+            used = 0;
+            return;
+        }
+        used = static_cast<size_t>(fileEnd - base);
+    }
+};
+
 struct Stream {
     CURL* easy = nullptr;
     CURLM* multi = nullptr;
@@ -51,11 +131,10 @@ struct Stream {
     bool usedTarget = false;
     int targetFailures = 0;
 
-    size_t windowAtRequest = 0;  // window size when the request started
+    int64_t windowEndAtRequest = 0;  // window end when the request started
 
-    // The downloaded bytes, from windowBase to windowBase + window.size().
-    std::vector<char> window;
-    int64_t windowBase = 0;
+    // The downloaded bytes, from window.begin() to window.end().
+    ByteRing window;
     int64_t readPos = 0;
 
     int64_t totalBytes = -1;  // from Content-Range, -1 when unknown
@@ -107,9 +186,11 @@ size_t writeCallback(char* data, size_t size, size_t count, void* userdata)
 {
     auto* stream = static_cast<Stream*>(userdata);
     const size_t bytes = size * count;
-    stream->window.insert(stream->window.end(), data, data + bytes);
-    stream->chunkRead += static_cast<int64_t>(bytes);
-    return bytes;
+    // The block is fixed: if it is full the piece ends here and the rest is
+    // asked for again, the same as a piece the server cuts short.
+    const size_t taken = stream->window.append(data, bytes);
+    stream->chunkRead += static_cast<int64_t>(taken);
+    return taken;
 }
 
 // Logs the request headers once for each transfer, and the first line of the
@@ -189,7 +270,7 @@ bool startRequest(Stream* stream, int64_t offset)
     stream->usedTarget = !stream->target.empty();
     curl_easy_setopt(stream->easy, CURLOPT_URL,
         stream->usedTarget ? stream->target.c_str() : stream->url.c_str());
-    stream->windowAtRequest = stream->window.size();
+    stream->windowEndAtRequest = stream->window.end();
 
     stream->chunkRead = 0;
     stream->totalBytes = -1;
@@ -205,19 +286,19 @@ bool startRequest(Stream* stream, int64_t offset)
 
 void dropOldBytes(Stream* stream)
 {
-    if (static_cast<int64_t>(stream->window.size()) <= kWindowBytes)
+    const int64_t size = static_cast<int64_t>(stream->window.size());
+    if (size <= kWindowBytes)
         return;
 
-    int64_t drop = static_cast<int64_t>(stream->window.size()) - kKeepBytes;
+    int64_t drop = size - kKeepBytes;
     // Never drop what the reader has not passed yet.
-    const int64_t unread = stream->readPos - stream->windowBase;
+    const int64_t unread = stream->readPos - stream->window.begin();
     if (drop > unread)
         drop = unread;
     if (drop <= 0)
         return;
 
-    stream->window.erase(stream->window.begin(), stream->window.begin() + drop);
-    stream->windowBase += drop;
+    stream->window.dropFront(static_cast<size_t>(drop));
 }
 
 void pump(Stream* stream);
@@ -232,7 +313,7 @@ void waitForData(Stream* stream, size_t minimum, double timeoutMs)
         && !stream->finished) {
         if (stream->needsNext) {
             stream->needsNext = false;
-            const int64_t next = stream->windowBase + static_cast<int64_t>(stream->window.size());
+            const int64_t next = stream->window.end();
             if (!startRequest(stream, next)) {
                 stream->failed = true;
                 stream->finished = true;
@@ -271,11 +352,10 @@ void pump(Stream* stream)
             // and go back to the address the player gave us.
             stream->target.clear();
             stream->targetFailures++;
-            // Cut back only what this request added: the window may have been
+            // Only cut back what this request added: the window may have been
             // trimmed while it ran, and growing it would put empty bytes in
             // the middle of the video.
-            if (stream->window.size() > stream->windowAtRequest)
-                stream->window.resize(stream->windowAtRequest);
+            stream->window.truncateTo(stream->windowEndAtRequest);
             stream->failed = false;
             stream->needsNext = true;
             MA_LOG("stream: learned address failed (http %ld), back to the given one", status);
@@ -287,7 +367,7 @@ void pump(Stream* stream)
             // bytes that did arrive are good: ask for the rest of the piece.
             stream->retries++;
             MA_LOG("stream: piece cut short at %lld (+%lld bytes), asking for the rest (%d)",
-                static_cast<long long>(stream->windowBase + static_cast<int64_t>(stream->window.size())),
+                static_cast<long long>(stream->window.end()),
                 static_cast<long long>(stream->chunkRead), stream->retries);
             stream->failed = false;
             stream->needsNext = true;
@@ -297,7 +377,7 @@ void pump(Stream* stream)
 
         stream->failed = transferFailed;
 
-        const int64_t windowEnd = stream->windowBase + static_cast<int64_t>(stream->window.size());
+        const int64_t windowEnd = stream->window.end();
 
         if (!stream->failed && stream->target.empty() && stream->targetFailures < 2) {
             char* effective = nullptr;
@@ -314,14 +394,13 @@ void pump(Stream* stream)
 
         if (refused && !stream->loggedError) {
             stream->loggedError = true;
-            std::string body(stream->window.begin(),
-                stream->window.begin()
-                    + static_cast<long>(std::min<size_t>(stream->window.size(), 200)));
+            const size_t keep = std::min<size_t>(stream->window.size(), 200);
+            std::string body(keep, ' ');
+            stream->window.copyFrom(stream->window.begin(), &body[0], keep);
             for (char& c : body)
                 if (c < 32 || c > 126)
                     c = ' ';
-            stream->window.clear();
-            stream->windowBase = stream->readPos;
+            stream->window.clear(stream->readPos);
             MA_LOG("stream: refused (http %ld) %s", status, body.c_str());
         } else if (stream->failed && !stream->loggedError) {
             stream->loggedError = true;
@@ -381,7 +460,7 @@ int64_t readCallback(void* cookie, char* buf, uint64_t nbytes)
         return -1;
 
     for (;;) {
-        const int64_t windowEnd = stream->windowBase + static_cast<int64_t>(stream->window.size());
+        const int64_t windowEnd = stream->window.end();
         if (stream->readPos < windowEnd)
             break;  // bytes are here
 
@@ -407,18 +486,19 @@ int64_t readCallback(void* cookie, char* buf, uint64_t nbytes)
 
         pump(stream);
         if (!stream->finished && !stream->needsNext
-            && stream->readPos >= stream->windowBase + static_cast<int64_t>(stream->window.size()))
+            && stream->readPos >= stream->window.end())
             curl_multi_poll(stream->multi, nullptr, 0, 100, nullptr);
     }
 
     dropOldBytes(stream);
 
-    const int64_t available = stream->windowBase + static_cast<int64_t>(stream->window.size())
-        - stream->readPos;
+    const int64_t available = stream->window.end() - stream->readPos;
     const size_t take = std::min<size_t>(static_cast<size_t>(nbytes),
-        static_cast<size_t>(available));
-    std::memcpy(buf, stream->window.data() + (stream->readPos - stream->windowBase), take);
-    stream->readPos += static_cast<int64_t>(take);
+        static_cast<size_t>(std::max<int64_t>(available, 0)));
+    if (take > 0) {
+        stream->window.copyFrom(stream->readPos, buf, take);
+        stream->readPos += static_cast<int64_t>(take);
+    }
     return static_cast<int64_t>(take);
 }
 
@@ -428,8 +508,8 @@ int64_t seekCallback(void* cookie, int64_t offset)
     if (stream == nullptr || offset < 0)
         return MPV_ERROR_UNSUPPORTED;
 
-    const int64_t windowEnd = stream->windowBase + static_cast<int64_t>(stream->window.size());
-    if (offset >= stream->windowBase && offset <= windowEnd) {
+    const int64_t windowEnd = stream->window.end();
+    if (offset >= stream->window.begin() && offset <= windowEnd) {
         // Inside the memory window: no request at all.
         stream->readPos = offset;
         return offset;
@@ -444,8 +524,7 @@ int64_t seekCallback(void* cookie, int64_t offset)
 
     if (stream->easy != nullptr)
         curl_multi_remove_handle(stream->multi, stream->easy);
-    stream->window.clear();
-    stream->windowBase = offset;
+    stream->window.clear(offset);
     stream->readPos = offset;
     stream->finished = false;
     stream->failed = false;
@@ -497,6 +576,9 @@ int openCallback(void* userData, char* uri, mpv_stream_cb_info* info)
     MA_LOG("stream: mpv gave %zu chars, head '%.70s'", rest.size(), rest.c_str());
 
     auto* stream = new Stream();
+    // One block for the life of the stream: the window plus a piece that may
+    // arrive before the reader takes the old bytes away. It never grows.
+    stream->window.reserve(static_cast<size_t>(kWindowBytes + 2 * kChunkBytes));
     stream->url = "https://" + rest;
     {
         std::lock_guard<std::mutex> lock(gHeaderMutex);
