@@ -392,7 +392,7 @@ Three small features share one store, and a new detail screen holds their button
 - One record: `{ key, positionSeconds, durationSeconds, watched, favorite, updatedAt }`.
 - Key for the record: the YouTube id when the note has one, else the video link, else the note id. A reposted note keeps the same progress. The note id alone would lose it.
 - Load once at start into memory; save when a value changes, at most every 20 s during playback, and at once when the player closes.
-- One rule, `watchstate::canResume()`: a record is resumable when it is not seen, its `position` is above 0 s, and it is not past 95% of the length. There is no minimum. The Continue shelf and the detail screen both ask this, so a film in Continue always offers `Continue at <place>`.
+- One rule, `watchstate::canResume()`: a record is resumable when it is not seen, its `position` is above 0 s, and it is not past `kWatchedFraction` (90%) of the length. There is no minimum. The Continue shelf, the `Watching` badge and the detail screen all ask it, so a film in Continue always offers `Continue at <place>`.
 
 ### Resume (feature 2)
 
@@ -403,7 +403,7 @@ Three small features share one store, and a new detail screen holds their button
 
 ### Watched (feature 1)
 
-- A movie counts as watched when playback reaches 90% of the length, or when mpv ends. The record gets `watched = true` and the position is cleared.
+- A movie counts as watched when playback reaches `kWatchedFraction` of the length, or when mpv ends. The record gets `watched = true` and the position is cleared. The player and `canResume()` read the same constant, so the seen mark and the resume cut are one number.
 - The tile shows a small tick in its corner, and the same `state.json` tells the row which covers have one.
 - A new sort choice `Unwatched first` puts watched movies at the end. Same list code as the other sorts.
 
@@ -572,6 +572,13 @@ Two faults came from the scrolling frame, not from the shelves:
 1. **The title of the focused shelf stayed above the screen.** `ScrollingFrame::updateScrolling` centred the *small view* with the focus, which on Home is a cover, not the shelf. The cover is 174 tall inside a shelf of 232, so centring the cover pushed the 28 points of title above the top edge. The frame now climbs from the focused view up to the row that is a direct child of its content view, and scrolls to that. On Home that row is the whole shelf, so the title stays in view; on All Movies it is the same row as before.
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
+
+### Review of the one rule (2026-12-12)
+
+- The `Watching` badge had its own test, `position > 0`. A film at 97% showed the badge and was not on the shelf, and its detail screen said `Play`. It asks `canResume()` now.
+- The seen mark was 90% in the player and 95% in the rule. `kWatchedFraction` is the one number: the player marks the film seen at it, and `canResume()` refuses a place past it.
+- `canResume()` is one expression, and `continueList()` returns early when the store is empty.
+- Checked every screen: the detail screen asks `resumePosition()`, the player only writes the record, and the covers only read the badge. `watch_state` holds the rule for all of them.
 
 ### One rule for "in progress" (2026-12-12)
 

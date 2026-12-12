@@ -71,6 +71,9 @@ std::vector<const Movie*> uniqueByKey(const std::vector<Movie>& movies)
 std::vector<const Movie*> continueList(const std::vector<Movie>& movies,
     const watchstate::Store& store)
 {
+    if (store.entries.empty())
+        return {};
+
     std::map<std::string, const Movie*> byKey;
     for (const auto& movie : movies) {
         const std::string key = keyOf(movie);

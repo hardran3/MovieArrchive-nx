@@ -197,12 +197,10 @@ Entry& findOrAdd(Store& store, const std::string& key, int64_t now)
 
 bool canResume(const Entry& entry)
 {
-    if (entry.watched || entry.position <= 0.0)
-        return false;
-    // A film that is nearly done starts again from the top.
-    if (entry.duration > 0.0 && entry.position > entry.duration * kWatchedFraction)
-        return false;
-    return true;
+    // Not seen, a place above 0 s, and not nearly done: a film that is nearly
+    // done starts again from the top.
+    return !entry.watched && entry.position > 0.0
+        && (entry.duration <= 0.0 || entry.position <= entry.duration * kWatchedFraction);
 }
 
 double resumePosition(const Store& store, const std::string& key)

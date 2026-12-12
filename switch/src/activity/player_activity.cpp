@@ -18,8 +18,6 @@ namespace {
 // The place is written every this many ms of play, once when the film ends and
 // once on close.
 constexpr double kSaveIntervalMs = 20000.0;
-// Past this part of the film it counts as seen.
-constexpr double kWatchedMarkFraction = 0.9;
 
 // mpv draws into the framebuffer of this frame, before nanovg draws the UI.
 // The view only decides when mpv may write, so it paints nothing itself.
@@ -253,12 +251,12 @@ void PlayerActivity::saveProgress(bool force)
         store, state_->key, watchstate::nowSeconds());
     entry.duration = duration;
 
-    if (ended || (duration > 0.0 && position >= duration * kWatchedMarkFraction)) {
+    if (ended || (duration > 0.0 && position >= duration * watchstate::kWatchedFraction)) {
         entry.watched = true;
         entry.position = 0.0;
         state_->savedAtEnd = ended;
         MA_LOG("watch: '%s' is seen (%s, %.0f of %.0f s)", state_->movie.title.c_str(),
-            ended ? "the film ended" : "past 90%", position, duration);
+            ended ? "the film ended" : "past the end mark", position, duration);
     } else {
         entry.position = position;
         MA_LOG("watch: '%s' at %.0f of %.0f s%s", state_->movie.title.c_str(), position, duration,

@@ -198,7 +198,9 @@ WatchMaps watchMapsFor(const std::vector<Movie>& movies)
 
         WatchBadge badge;
         badge.watched = entry->watched;
-        badge.inProgress = !entry->watched && entry->position > 0.0;
+        // The same rule as the Continue shelf, so a film with the watching
+        // badge is always one the shelf offers.
+        badge.inProgress = watchstate::canResume(*entry);
         badge.favorite = entry->favorite;
         if (badge.watched)
             maps.watched.insert(movie.id);
