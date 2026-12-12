@@ -564,6 +564,23 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade.
 5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
 
+### Borealis patch for the shelf title (2026-12-12)
+
+A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.
+
+`switch/library/borealis/library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus`: every up and down move now calls `selectRowAt()` for the target row, whether it was loaded or not, so that row always sits at the top of the window. `borealis/` is in `.gitignore` and is a local clone, so this change is not in a commit: if the folder is cloned again, apply it again. The old block was:
+
+```cpp
+    long targetIndex = currentIndex + offset;
+    View* targetCell = loadedCellAt(targetIndex);
+    if (targetCell == nullptr && targetIndex >= 0
+        && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))
+    {
+        this->selectRowAt(this->cacheIndexPathData[static_cast<size_t>(targetIndex)], false);
+        targetCell = loadedCellAt(targetIndex);
+    }
+```
+
 ### Issues I see
 
 1. **Covers are small.** 116 points wide on 1280 is about a third of the old cover. A title is one line, so a long title is cut. This is the price of 10 covers and 3 shelves; All Movies keeps the big covers.
