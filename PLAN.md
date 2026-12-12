@@ -381,6 +381,84 @@ Two older sentences in this section are out of date. mpv plays the sound through
 
 Done since the review: the fixed ring block (`ByteRing` in `curl_stream.cpp`: 34 MiB, allocated once when the stream opens, a trim moves an index and copies nothing) in place of the growing vector, and the height limit on the progressive picker. Still open: a host test for the stream itself.
 
+## 6i. Watch state, resume and favorites (plan, 2026-12-12)
+
+Three small features share one store, and a new detail screen holds their buttons. Nothing here touches `library.json`: that file is a cache of the relays and is rewritten on every refresh, so watch state must live in its own file.
+
+### Store
+
+- File: `sdmc:/switch/MovieArchive/state.json`. Small: one record per movie that was played or starred.
+- Write: `.tmp` then rename, same as `library_cache.cpp`. The card can lose power mid write.
+- One record: `{ key, positionSeconds, durationSeconds, watched, favorite, updatedAt }`.
+- Key for the record: the YouTube id when the note has one, else the video link, else the note id. A reposted note keeps the same progress. The note id alone would lose it.
+- Load once at start into memory; save when a value changes, at most every 20 s during playback, and at once when the player closes.
+- A record with `position` under 30 s or over 95% of the length counts as "finished or not started": no resume.
+
+### Resume (feature 2)
+
+- `A` on the detail screen plays from the saved time: the button reads `Continue at 12:34`. mpv takes the time with a `start=` option, so there is no seek after the load.
+- `X` reads `Start over` and is only there when a saved time exists. It clears the saved time and plays from 0.
+- No stick presses anywhere. Controls live on the detail screen only.
+- Position is read from `MpvPlayer::position()` and `duration()`, which the overlay already reads every frame.
+
+### Watched (feature 1)
+
+- A movie counts as watched when playback reaches 90% of the length, or when mpv ends. The record gets `watched = true` and the position is cleared.
+- The tile shows a small tick in its corner, and the same `state.json` tells the row which covers have one.
+- A new sort choice `Unwatched first` puts watched movies at the end. Same list code as the other sorts.
+
+### Favorites (feature 3)
+
+- `Y` on the detail screen toggles the star, and the tile shows it. No stick presses.
+- A header button `Favorites: Off/On` (touch and `L` button) filters the grid to starred movies. It works together with genre and sort.
+- The filter lives in `LibraryFilter`, so `filterAndSort()` keeps one code path and the host test can check it.
+
+### Detail screen with a check and a preload (feature 4)
+
+`A` on a cover now opens a detail screen instead of the player. It answers "can this play, and do I want options?" before a single frame is shown, and it holds the buttons that used to be stick presses.
+
+Contents: the cover, the title, the year, the curator, the genres, the likes and zaps, and a status line. Under it, the buttons:
+
+- `A` — `Play`, or `Continue at 12:34` when there is a saved time.
+- `X` — `Start over`, only shown when there is a saved time.
+- `Y` — `Add to favorites` / `Remove from favorites`.
+- `B` — back to the library.
+
+While the screen is open a worker checks the link:
+
+- A YouTube note: run the same resolve the player uses, then ask the media link for its first 64 KB with a closed range. A 200 or 206 means the video is there.
+- A direct link: only the 64 KB range request.
+- The status line says `Checking the link`, then `Ready` with the quality (`720p`), or the reason: `YouTube: Sign in to confirm your age`, `The server did not answer`, `No picture this console can decode`.
+- When it fails, `A` still works: it retries. `B` always returns to the grid.
+- The checked link is kept for the player, so `A` skips the resolve: that is about 3 s saved on the first note. If the link is older than 30 s when `A` is pressed, the player resolves again.
+- The check stops when the screen closes. Nothing is left running behind the grid.
+
+After `A` the player still shows a short loading view until the first frame, with the same text style. That is the only place a failure can still appear, and it shows the reason with `B: back`.
+
+This is the first milestone, because the other milestones put their text and their buttons here.
+
+### Milestones
+
+Each milestone builds and can be checked on the device alone. Commit per milestone.
+
+1. Detail screen: new `activity/detail_activity.{hpp,cpp}`; `A` on a tile opens it. Play, back, and the cover, title and info. No check yet. The player keeps its short loading view.
+2. `core/watch_state.{hpp,cpp}`: record struct, load, save, lookup, update. Host test for the file format, a broken file and a missing file. Mirror the cache test.
+3. Check and preload on the detail screen: the worker, the status line, and the kept link for the player. This is the milestone that makes `A` start fast.
+4. Resume: `Continue at`, `Start over`, `start=` in the player, save every 20 s and on close.
+5. Watched: mark at 90% and at the end, tick on the tile, `Unwatched first` sort.
+6. Favorites: `Y` on the detail screen, star on the tile, header filter button.
+
+### Risks
+
+- A press of `A` now costs two presses to start a film. That is the price of the options, and the check makes the second press start faster.
+- The check spends a little data even when the screen is closed again: the resolve plus 64 KB. That is a fair price and it is capped.
+- The checked link can expire. It is used only when it is under 30 s old; else the player resolves again.
+- A note that is reposted with a new link keeps no progress, by design of the key.
+- Writes: at most one small file write per 20 s of playback, and one per close. The video data still never touches the card.
+- `state.json` grows with use. Cap it at the 500 newest records; beyond that is not useful.
+- The playback clock is not available before the file is loaded. The resume value is read from the store, not from mpv, so this is no problem.
+- The loading view must not hide the video of a movie that opens at once. It is removed on the first frame, and mpv writes that frame under the UI.
+
 ## 6b. Debugging
 
 - Every run writes `sdmc:/switch/MovieArchive/moviearchive.log` (rotated to `.old` at 512 KB).

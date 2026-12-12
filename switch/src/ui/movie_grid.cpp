@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "activity/player_activity.hpp"
+#include "activity/detail_activity.hpp"
 #include "core/log.hpp"
 #include "media/cover_cache.hpp"
 #include "media/cover_texture.hpp"
@@ -76,17 +76,11 @@ MovieTile::MovieTile()
     stats_->setTextColor(nvgRGBA(150, 150, 158, 255));
     addView(stats_);
 
+    // A opens the detail screen, not the player: that is where the buttons and
+    // the check of the link live. Play is one more press from there.
     registerClickAction([this](brls::View*) {
-        if (movie_.isYouTube && movie_.youtubeId.empty()) {
-            auto* dialog = new brls::Dialog("This note links a YouTube page, but the video id is missing.");
-            dialog->addButton("OK", [] {});
-            dialog->open();
-            return true;
-        }
-        if (movie_.videoUrl.empty() && movie_.youtubeId.empty())
-            return true;
-        MA_LOG("tile: play '%s'", movie_.title.c_str());
-        brls::Application::pushActivity(new PlayerActivity(movie_));
+        MA_LOG("tile: detail '%s'", movie_.title.c_str());
+        brls::Application::pushActivity(new DetailActivity(movie_));
         return true;
     });
 }
