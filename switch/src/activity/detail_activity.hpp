@@ -29,6 +29,9 @@ private:
     struct CheckToken;
 
     void play(bool fromStart = false);
+    // Y: puts the film in the favorites, or takes it out again.
+    void toggleFavorite();
+    std::string favoriteText() const;
     void loadCover(const std::string& url);
     void showMessage(const std::string& text);
     void setStatus(const std::string& text, bool bad);
@@ -39,6 +42,8 @@ private:
     brls::View* rootView_ = nullptr;
     brls::Image* cover_ = nullptr;
     brls::Label* statusLabel_ = nullptr;
+    brls::Label* favoriteLabel_ = nullptr;
+    bool favorite_ = false;
     std::shared_ptr<PosterToken> posterToken_;
 
     // The check: one worker, one answer.

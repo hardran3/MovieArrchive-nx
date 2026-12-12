@@ -101,6 +101,7 @@ LibraryActivity::~LibraryActivity()
         state_->status = nullptr;
         state_->genreLabel = nullptr;
         state_->sortLabel = nullptr;
+        state_->favoritesLabel = nullptr;
         state_->grid = nullptr;
         state_->source = nullptr;
     }
@@ -173,6 +174,10 @@ brls::View* LibraryActivity::createContentView()
         openSortDropdown();
         return true;
     });
+    root->registerAction("Favorites", brls::BUTTON_LB, [this](brls::View*) {
+        toggleFavorites();
+        return true;
+    });
 
     // The card first, so the grid is usable before any relay answers.
     loadCachedLibrary();
@@ -213,7 +218,23 @@ void LibraryActivity::createHeader(brls::Box* root)
         [this]() { openSortDropdown(); }));
     state_->sortLabel = sortLabel;
 
+    brls::Label* favoritesLabel = nullptr;
+    bar->addView(makeHintButton("switch_button_l", "Favorites: Off", &favoritesLabel,
+        [this]() { toggleFavorites(); }));
+    state_->favoritesLabel = favoritesLabel;
+
     root->addView(bar);
+}
+
+void LibraryActivity::toggleFavorites()
+{
+    if (state_ == nullptr)
+        return;
+
+    // The filter works together with the genre and the sort order.
+    state_->filter.favoritesOnly = !state_->filter.favoritesOnly;
+    MA_LOG("grid: favorites filter %s", state_->filter.favoritesOnly ? "on" : "off");
+    refreshGrid(state_);
 }
 
 void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
@@ -225,6 +246,7 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
 
     // The watch state: seen films for the sort, both flags for the covers.
     std::set<std::string> watched;
+    std::set<std::string> favorites;
     std::map<std::string, WatchBadge> badges;
     {
         const watchstate::Store& store = watchstate::sharedStore();
@@ -236,9 +258,12 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
                 WatchBadge badge;
                 badge.watched = entry->watched;
                 badge.inProgress = !entry->watched && entry->position > 0.0;
+                badge.favorite = entry->favorite;
                 if (badge.watched)
                     watched.insert(movie.id);
-                if (badge.watched || badge.inProgress)
+                if (badge.favorite)
+                    favorites.insert(movie.id);
+                if (badge.watched || badge.inProgress || badge.favorite)
                     badges[movie.id] = badge;
             }
         }
@@ -246,7 +271,7 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
 
     std::vector<const Movie*> filtered;
     if (state->library)
-        filtered = filterAndSort(state->library->movies, state->filter, &watched);
+        filtered = filterAndSort(state->library->movies, state->filter, &watched, &favorites);
 
     state->source->setBadges(badges);
     state->source->setMovies(filtered);
@@ -263,6 +288,8 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
         state->genreLabel->setText("Genre: " + state->filter.genre);
     if (state->sortLabel)
         state->sortLabel->setText(std::string("Sort: ") + sortLabel(state->filter.sort));
+    if (state->favoritesLabel)
+        state->favoritesLabel->setText(state->filter.favoritesOnly ? "Favorites: On" : "Favorites: Off");
 }
 
 void LibraryActivity::openGenreDropdown()

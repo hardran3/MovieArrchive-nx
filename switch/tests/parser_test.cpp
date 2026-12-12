@@ -307,6 +307,14 @@ void testLibraryModel()
     check(joinIds(filterAndSort(movies, filter)) == "m4,m2,m3,m1,m6,m5", "sort by upload date",
         joinIds(filterAndSort(movies, filter)));
 
+    // The favorites filter keeps only the starred films, and the sort still holds.
+    filter.favoritesOnly = true;
+    const std::set<std::string> favoriteKeys {"m1", "m4"};
+    check(joinIds(filterAndSort(movies, filter, nullptr, &favoriteKeys)) == "m4,m1",
+        "favorites only", joinIds(filterAndSort(movies, filter, nullptr, &favoriteKeys)));
+    check(filterAndSort(movies, filter).empty(), "favorites filter without a watch state shows nothing");
+    filter.favoritesOnly = false;
+
     // Unwatched first: the seen films go last, and each part keeps the date order.
     filter.sort = SortOption::UnwatchedFirst;
     const std::set<std::string> watchedKeys {"m2", "m3"};

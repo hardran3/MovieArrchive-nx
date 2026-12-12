@@ -90,6 +90,18 @@ MovieTile::MovieTile()
     watchingBadge_ = cornerBadge("Watching", nvgRGBA(196, 132, 40, 240));
     cover->addView(watchingBadge_);
 
+    // A gold star for a favorite. It sits in the lower corner, so it covers
+    // neither of the badges above it.
+    star_ = new brls::Label();
+    star_->setText("★");
+    star_->setFontSize(22.0f);
+    star_->setTextColor(nvgRGB(255, 206, 64));
+    star_->setPositionType(brls::PositionType::ABSOLUTE);
+    star_->setPositionLeft(8.0f);
+    star_->setPositionBottom(4.0f);
+    star_->setVisibility(brls::Visibility::GONE);
+    cover->addView(star_);
+
     addView(cover);
 
     title_ = new brls::Label();
@@ -151,6 +163,8 @@ void MovieTile::setMovie(const Movie& movie, const SocialCount& stats, const Wat
     if (watchingBadge_ != nullptr)
         watchingBadge_->setVisibility(
             badge.inProgress && !badge.watched ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    if (star_ != nullptr)
+        star_->setVisibility(badge.favorite ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
 
     MA_STEP("tile: cover");
     coverPath_.clear();

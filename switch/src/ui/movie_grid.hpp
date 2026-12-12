@@ -25,6 +25,7 @@ constexpr float kRowHeight = 313.0f;
 struct WatchBadge {
     bool watched = false;     // past 90% of the film
     bool inProgress = false;  // stopped in the middle
+    bool favorite = false;    // a star, set with Y on the detail screen
 };
 
 // One cover with its title, year, likes and zap total.
@@ -57,6 +58,7 @@ private:
     brls::Box* badge_ = nullptr;
     brls::Box* seenBadge_ = nullptr;
     brls::Box* watchingBadge_ = nullptr;
+    brls::Label* star_ = nullptr;
     brls::Label* title_ = nullptr;
     brls::Label* meta_ = nullptr;
     brls::Label* stats_ = nullptr;

@@ -28,7 +28,7 @@ constexpr double kPreloadMaxAgeMs = 30000.0;
 
 // Same look as the header buttons of the library: icon, text, a light box.
 brls::Box* hintButton(const char* iconName, const std::string& text,
-    std::function<void()> onClick)
+    std::function<void()> onClick, brls::Label** labelOut = nullptr)
 {
     auto* box = new brls::Box(brls::Axis::ROW);
     box->setAlignItems(brls::AlignItems::CENTER);
@@ -49,6 +49,8 @@ brls::Box* hintButton(const char* iconName, const std::string& text,
     label->setText(text);
     label->setFontSize(17.0f);
     box->addView(label);
+    if (labelOut != nullptr)
+        *labelOut = label;
 
     box->addGestureRecognizer(new brls::TapGestureRecognizer(box, std::move(onClick)));
     return box;
@@ -200,6 +202,10 @@ brls::View* DetailActivity::createContentView()
     // Where this film stops, when the viewer left it in the middle.
     key_ = watchstate::keyFor(movie_);
     resume_ = watchstate::resumePosition(watchstate::sharedStore(), key_);
+    const watchstate::Entry* saved = key_.empty()
+        ? nullptr
+        : watchstate::find(watchstate::sharedStore(), key_);
+    favorite_ = saved != nullptr && saved->favorite;
 
     // The buttons.
     auto* buttons = new brls::Box(brls::Axis::ROW);
@@ -209,6 +215,8 @@ brls::View* DetailActivity::createContentView()
     buttons->addView(hintButton("switch_button_a", playText, [this]() { play(); }));
     if (resume_ > 0.0)
         buttons->addView(hintButton("switch_button_x", "Start over", [this]() { play(true); }));
+    buttons->addView(hintButton("switch_button_y", favoriteText(), [this]() { toggleFavorite(); },
+        &favoriteLabel_));
     buttons->addView(hintButton("switch_button_b", "Back",
         []() { brls::Application::popActivity(); }));
     root->addView(buttons);
@@ -236,6 +244,10 @@ brls::View* DetailActivity::createContentView()
             return true;
         });
     }
+    root->registerAction("Favorite", brls::BUTTON_Y, [this](brls::View*) {
+        toggleFavorite();
+        return true;
+    });
     root->registerAction("Back", brls::BUTTON_B, [](brls::View*) {
         brls::Application::popActivity();
         return true;
@@ -251,6 +263,29 @@ void DetailActivity::onContentAvailable()
 {
     if (rootView_ != nullptr)
         brls::Application::giveFocus(rootView_);
+}
+
+std::string DetailActivity::favoriteText() const
+{
+    return favorite_ ? "Remove from favorites" : "Add to favorites";
+}
+
+void DetailActivity::toggleFavorite()
+{
+    if (key_.empty())
+        return;
+
+    // The record also holds the place, so it is made when it is missing.
+    watchstate::Entry& entry = watchstate::findOrAdd(
+        watchstate::sharedStore(), key_, watchstate::nowSeconds());
+    entry.favorite = !entry.favorite;
+    favorite_ = entry.favorite;
+    watchstate::flush();
+
+    if (favoriteLabel_ != nullptr)
+        favoriteLabel_->setText(favoriteText());
+    MA_LOG("detail: '%s' %s the favorites", movie_.title.c_str(),
+        favorite_ ? "goes into" : "comes out of");
 }
 
 void DetailActivity::play(bool fromStart)

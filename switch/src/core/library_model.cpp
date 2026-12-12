@@ -80,13 +80,18 @@ bool matchesFilter(const Movie& movie, const LibraryFilter& filter)
 }
 
 std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies,
-    const LibraryFilter& filter, const std::set<std::string>* watchedKeys)
+    const LibraryFilter& filter, const std::set<std::string>* watchedKeys,
+    const std::set<std::string>* favoriteKeys)
 {
     std::vector<const Movie*> result;
     result.reserve(movies.size());
     for (const auto& movie : movies) {
-        if (matchesFilter(movie, filter))
-            result.push_back(&movie);
+        if (!matchesFilter(movie, filter))
+            continue;
+        if (filter.favoritesOnly
+            && (favoriteKeys == nullptr || favoriteKeys->count(movie.id) == 0))
+            continue;
+        result.push_back(&movie);
     }
 
     std::sort(result.begin(), result.end(), [&filter](const Movie* a, const Movie* b) {

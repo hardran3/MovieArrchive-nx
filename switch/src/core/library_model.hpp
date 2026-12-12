@@ -21,6 +21,7 @@ struct LibraryFilter {
     std::string genre = "All";
     std::string search;
     SortOption sort = SortOption::UploadDate;
+    bool favoritesOnly = false;  // the header button: only the starred films
 };
 
 // Genres that appear more than `minimumCount` times, sorted alphabetically.
@@ -32,8 +33,11 @@ bool matchesFilter(const Movie& movie, const LibraryFilter& filter);
 // Pointers into `movies`, ordered like filteredMovies in App.tsx.
 // `watchedKeys` is used by SortOption::UnwatchedFirst: those movies go last,
 // and the rest keep the latest-first order. Without it nothing counts as seen.
+// `favoriteKeys` is used by filter.favoritesOnly; without it that filter shows
+// nothing, because nothing counts as a favorite.
 std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies,
-    const LibraryFilter& filter, const std::set<std::string>* watchedKeys = nullptr);
+    const LibraryFilter& filter, const std::set<std::string>* watchedKeys = nullptr,
+    const std::set<std::string>* favoriteKeys = nullptr);
 
 // 500 -> "500 sats", 3400 -> "3.4k sats". Same shape as the TypeScript tile.
 std::string formatSats(int sats);

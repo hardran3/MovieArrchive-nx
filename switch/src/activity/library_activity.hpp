@@ -39,6 +39,7 @@ private:
         brls::Label* status = nullptr;
         brls::Label* genreLabel = nullptr;
         brls::Label* sortLabel = nullptr;
+        brls::Label* favoritesLabel = nullptr;
         brls::RecyclerFrame* grid = nullptr;
         MovieGridDataSource* source = nullptr;
     };
@@ -49,6 +50,8 @@ private:
     static void runWorker(const std::shared_ptr<LoadState>& state);
     void openGenreDropdown();
     void openSortDropdown();
+    // The header button and L: only the starred films, or all of them.
+    void toggleFavorites();
 
     static void refreshGrid(const std::shared_ptr<LoadState>& state);
 

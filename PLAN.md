@@ -445,8 +445,11 @@ Each milestone builds and can be checked on the device alone. Commit per milesto
 2. `core/watch_state.{hpp,cpp}`: record struct, load, save, lookup, update. Host test for the file format, a broken file and a missing file. Mirror the cache test.
 3. Check and preload on the detail screen: the worker, the status line, and the kept link for the player. This is the milestone that makes `A` start fast.
 4. Resume: `Continue at`, `Start over`, `start=` in the player, save every 20 s and on close.
-5. Watched: mark at 90% and at the end, tick on the tile, `Unwatched first` sort.
-6. Favorites: `Y` on the detail screen, star on the tile, header filter button.
+5. Watched: mark at 90% and at the end, `Seen` and `Watching` on the tile, `Unwatched first` sort. Done.
+   A film also counts as seen when mpv ends it, even below 90%: the player checks the end first and saves the length as the place.
+6. Favorites: `Y` on the detail screen, star on the tile, header filter button. Done.
+
+All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switch the `L` shoulder is `brls::BUTTON_LB`.
 
 ### Risks
 
