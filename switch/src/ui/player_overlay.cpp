@@ -1,5 +1,6 @@
 #include "ui/player_overlay.hpp"
 
+#include <cmath>
 #include <cstdio>
 
 #include "core/log.hpp"
@@ -30,6 +31,25 @@ constexpr double kFadeMs      = 150.0;
 
 // How long the bar shows a seek target before it follows mpv again.
 constexpr double kPreviewMs = 800.0;
+
+// Axes run from -1 to 1 and 0 is the middle. Past this the stick has moved.
+constexpr float kStickMoved = 0.35f;
+
+// True on any press and on any stick movement, mapped or not: the overlay reads
+// the pad itself, so a button the player has no action for still brings it up.
+bool anyInput()
+{
+    const brls::ControllerState& state = brls::Application::getControllerState();
+    for (bool down : state.buttons) {
+        if (down)
+            return true;
+    }
+    for (float axis : state.axes) {
+        if (std::fabs(axis) > kStickMoved)
+            return true;
+    }
+    return false;
+}
 
 // Button icons from the Kenney Input Prompts set (public domain), packed in
 // romfs at hints/.
@@ -274,6 +294,11 @@ void PlayerOverlay::refresh()
     const double nowMs = brls::getCPUTimeUsec() / 1000.0;
     const double deltaMs = lastTickMs_ > 0.0 ? nowMs - lastTickMs_ : 0.0;
     lastTickMs_ = nowMs;
+
+    // Any input shows the panel again, even when the button has no action.
+    if (anyInput())
+        poke();
+
     updateVisibility(deltaMs);
 }
 

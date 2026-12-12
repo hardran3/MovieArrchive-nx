@@ -173,7 +173,7 @@ Goal: a bottom overlay with poster, title, progress bar and time; hints under it
 ### Show and hide
 
 * Visible at start and after any input: button, stick or touch.
-* Hides 3 s after the last input while playing. Stays visible while paused.
+* Hides 3 s after the last input while playing, and comes back on any input, mapped or not: the overlay reads the pad itself, buttons and sticks, each frame. Stays visible while paused.
 * Fade in and out over 150 ms with `View::setAlpha`.
 * Timer: a small `brls::Ticking` that counts up and calls back when it reaches 3 s. Every action handler and every touch resets it.
 
