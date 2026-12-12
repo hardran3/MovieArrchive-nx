@@ -558,7 +558,7 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 
 ### Milestones
 
-1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one.
+1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one. Done. Likes and zaps often point at the same films, so the top quarter can be a small set; the row is then topped up with the next best, so it is never short.
 2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers.
 3. `HomeActivity` first, `LibraryActivity` pushed from it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home.
 4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade.

@@ -30,7 +30,13 @@ g++ -std=c++17 -O2 -Wall -Wextra \
     -o build/youtube_test youtube_test.cpp \
     ../src/youtube/player_response.cpp
 
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
+    -o build/home_sections_test home_sections_test.cpp \
+    ../src/core/home_sections.cpp ../src/core/watch_state.cpp
+
 ./build/parser_test
 ./build/library_cache_test
 ./build/watch_state_test
 ./build/youtube_test
+./build/home_sections_test
