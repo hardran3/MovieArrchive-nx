@@ -1,5 +1,7 @@
 #include "media/cover_texture.hpp"
 
+#include "core/safe_write.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -207,9 +209,6 @@ unsigned char* decodeJpegScaled(const unsigned char* data, size_t size,
 // the big picture again. Plain C types only, because longjmp skips destructors.
 bool writeSmall(const std::string& smallPath, const unsigned char* rgba, int width, int height)
 {
-    const std::string folder = smallPath.substr(0, smallPath.find_last_of('/'));
-    mkdir(folder.c_str(), 0777);  // it is there already most of the time
-
     std::vector<unsigned char> rgb(static_cast<size_t>(width) * static_cast<size_t>(height) * 3);
     for (size_t i = 0, count = static_cast<size_t>(width) * static_cast<size_t>(height); i < count; i++) {
         rgb[i * 3 + 0] = rgba[i * 4 + 0];
@@ -249,12 +248,11 @@ bool writeSmall(const std::string& smallPath, const unsigned char* rgba, int wid
     jpeg_finish_compress(&info);
     jpeg_destroy_compress(&info);
 
-    bool ok = false;
-    FILE* file = fopen(smallPath.c_str(), "wb");
-    if (file != nullptr) {
-        ok = fwrite(out, 1, outSize, file) == outSize;
-        fclose(file);
-    }
+    // The same safe write the two JSON files use: the bytes go to <path>.tmp and
+    // only then take the place of the small copy. A write that is cut short
+    // leaves the old file, not half of a new one that the app would keep.
+    const bool ok = safewrite::writeText(
+        smallPath, std::string(reinterpret_cast<const char*>(out), outSize), nullptr);
     free(out);
     return ok;
 }

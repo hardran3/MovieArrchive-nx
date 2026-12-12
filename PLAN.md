@@ -588,6 +588,8 @@ The same write was in two more places, and one of them mattered just as much:
 
 `core/safe_write.{hpp,cpp}` now holds the one write: text to `<path>.tmp`, the old file removed, the rename, then a plain write if the rename is still refused, and a reason on failure. `watch_state::save()` and `library_cache::save()` both call `safewrite::writeText()`, so the two files cannot drift apart. `cover_cache` keeps its own copy step for the binary bytes: it removes the old cover, renames, and reads the `.part` into the cover if the rename is refused. `tests/library_cache_test.cpp` checks that a second save over an existing file keeps the new list.
 
+The small cover copies were the last direct write: `covertexture::writeSmall()` wrote `covers/small/<name>.jpg` with a plain `fopen`, so a write that stopped halfway left a small file the app then found and used. It calls `safewrite::writeText()` now, so a cut write leaves the old small copy in place. A small copy that is already bad is not kept either: `decode()` reads it, sees that libjpeg cannot read it, and makes a new one from the big cover.
+
 ### One any-input check (2026-12-12)
 
 `ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
