@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -56,6 +57,8 @@ private:
         brls::Box* homeView = nullptr;
         brls::RecyclerFrame* homeGrid = nullptr;
         HomeDataSource* homeSource = nullptr;
+        // Brings the Home hints back for 5 s, for a return from All Movies.
+        std::function<void()> showHints;
     };
 
     void createHeader(brls::Box* root);

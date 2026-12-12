@@ -83,6 +83,71 @@ brls::Box* makeHintButton(const char* iconName, const std::string& text,
     return box;
 }
 
+// The hint box of Home: it reads the buttons itself, so no action has to be
+// registered for every button, and it fades out 5 s after the last press. The
+// fade is per frame, like the player overlay's.
+constexpr double kHintsHoldMs = 5000.0;
+constexpr double kHintsFadeMs = 200.0;
+
+class HintBox : public brls::Box {
+public:
+    HintBox()
+    {
+        setPositionType(brls::PositionType::ABSOLUTE);
+        setPositionLeft(12.0f);
+        setPositionBottom(12.0f);
+        setAlignItems(brls::AlignItems::CENTER);
+        setPadding(6.0f, 10.0f, 6.0f, 10.0f);
+        setCornerRadius(8.0f);
+        setBackgroundColor(nvgRGBA(0, 0, 0, 140));
+    }
+
+    // True while the text can be read, so a tap on the invisible box does not
+    // open anything.
+    bool shown() const { return alpha_ > 0.5f; }
+
+    void poke() { lastPressMs_ = brls::getCPUTimeUsec() / 1000.0; }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+        brls::FrameContext* ctx) override
+    {
+        const double nowMs = brls::getCPUTimeUsec() / 1000.0;
+        const double deltaMs = lastDrawMs_ > 0.0 ? nowMs - lastDrawMs_ : 0.0;
+        lastDrawMs_ = nowMs;
+        if (lastPressMs_ <= 0.0)
+            lastPressMs_ = nowMs;
+
+        // A press starts the 5 s again, so holding a direction keeps it up.
+        if (anyButtonDown())
+            lastPressMs_ = nowMs;
+
+        const float target = nowMs - lastPressMs_ < kHintsHoldMs ? 1.0f : 0.0f;
+        const float step = static_cast<float>(deltaMs / kHintsFadeMs);
+        if (alpha_ < target)
+            alpha_ = std::min(1.0f, alpha_ + step);
+        else if (alpha_ > target)
+            alpha_ = std::max(0.0f, alpha_ - step);
+        setAlpha(alpha_);
+
+        brls::Box::draw(vg, x, y, width, height, style, ctx);
+    }
+
+private:
+    static bool anyButtonDown()
+    {
+        const brls::ControllerState& state = brls::Application::getControllerState();
+        for (bool down : state.buttons) {
+            if (down)
+                return true;
+        }
+        return false;
+    }
+
+    double lastDrawMs_ = 0.0;
+    double lastPressMs_ = 0.0;
+    float alpha_ = 1.0f;
+};
+
 // What the watch state says about each cover, ready for the grid and the
 // shelves: the two keys for the filters and the badges by note id.
 struct WatchMaps {
@@ -297,19 +362,21 @@ void LibraryActivity::createHomeView(brls::Box* root)
     state_->homeStatus = status;
 
     // The hints float over the covers in the lower left: they take no room from
-    // the shelves and they never take the focus.
-    auto* hints = new brls::Box(brls::Axis::ROW);
-    hints->setPositionType(brls::PositionType::ABSOLUTE);
-    hints->setPositionLeft(12.0f);
-    hints->setPositionBottom(12.0f);
-    hints->setAlignItems(brls::AlignItems::CENTER);
-    hints->setPadding(6.0f, 10.0f, 6.0f, 10.0f);
-    hints->setCornerRadius(8.0f);
-    hints->setBackgroundColor(nvgRGBA(0, 0, 0, 140));
+    // the shelves and they never take the focus. They go away 5 s after the
+    // last press, and a press brings them back.
+    auto* hints = new HintBox();
     hints->addView(makeHintButton("switch_button_a", "Open", nullptr, nullptr));
-    hints->addView(makeHintButton("switch_button_x", "All Movies", nullptr,
-        [this]() { showMode(false); }));
+    hints->addView(makeHintButton("switch_button_x", "All Movies", nullptr, [this, hints]() {
+        // A tap on the faded box only brings it back, so a stray touch over a
+        // cover never changes the screen.
+        if (!hints->shown()) {
+            hints->poke();
+            return;
+        }
+        showMode(false);
+    }));
     home->addView(hints);
+    state_->showHints = [hints]() { hints->poke(); };
 
     root->addView(home);
     state_->homeView = home;
@@ -336,6 +403,10 @@ void LibraryActivity::showMode(bool home)
         refreshHome(state_);
     else
         refreshGrid(state_);
+
+    // Back on Home the hints show again for 5 s, so their buttons are known.
+    if (home && state_->showHints)
+        state_->showHints();
 
     const bool hasContent = home
         ? (state_->homeSource != nullptr && state_->homeSource->shelfCount() > 0)
