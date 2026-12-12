@@ -573,6 +573,12 @@ Two faults came from the scrolling frame, not from the shelves:
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
 
+### Focus keeps its place (2026-12-12)
+
+Coming back from a detail screen reloaded the covers, and `reloadData()` puts the scroll back to the top and the focus on the first cover. So `A` then `B` always landed on the first shelf.
+
+`ui/movie_grid.hpp` now has `TileRowCell`, the base of both the grid row and the home shelf: it can say which cover holds the focus and put the focus back on one. Before a refresh reloads the cells, `library_activity.cpp` takes the row and the cover of the focused view; after the reload it scrolls that row in and focuses that cover. The place is only taken when the focus is inside that frame, because the other screen's rows are also `TileRowCell`s and their row numbers mean nothing there.
+
 ### Borealis patch for the shelf title (2026-12-12)
 
 A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.

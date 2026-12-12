@@ -43,7 +43,7 @@ HomeShelfCell::HomeShelfCell()
     tiles_.reserve(static_cast<size_t>(kHomeColumns));
     for (int i = 0; i < kHomeColumns; i++) {
         auto* tile = new MovieTile(true);
-        tiles_.push_back(tile);
+        keepTile(tile);
         row_->addView(tile);
     }
 }

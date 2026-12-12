@@ -254,6 +254,31 @@ void MovieTile::loadCover(const std::string& url, const std::shared_ptr<Token>& 
     });
 }
 
+int TileRowCell::columnOf(brls::View* view) const
+{
+    for (size_t i = 0; i < tiles_.size(); i++) {
+        brls::View* tile = tiles_[i];
+        for (brls::View* v = view; v != nullptr; v = v->getParent()) {
+            if (v == tile)
+                return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool TileRowCell::focusColumn(int column)
+{
+    if (column < 0 || column >= static_cast<int>(tiles_.size()))
+        return false;
+
+    MovieTile* tile = tiles_[static_cast<size_t>(column)];
+    if (tile->getVisibility() != brls::Visibility::VISIBLE)
+        return false;
+
+    brls::Application::giveFocus(tile);
+    return true;
+}
+
 MovieRow::MovieRow()
 {
     setAxis(brls::Axis::ROW);
@@ -263,7 +288,7 @@ MovieRow::MovieRow()
     tiles_.reserve(kColumns);
     for (int i = 0; i < kColumns; i++) {
         auto* tile = new MovieTile();
-        tiles_.push_back(tile);
+        keepTile(tile);
         addView(tile);
     }
 }

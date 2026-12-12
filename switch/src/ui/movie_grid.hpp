@@ -77,8 +77,26 @@ private:
     std::shared_ptr<Token> token_;
 };
 
+// A row of covers. The grid row and the home shelf share this, so both can be
+// asked which cover holds the focus and be told to put it back: a refresh of
+// the screen must not cost the viewer their place.
+class TileRowCell : public brls::RecyclerCell {
+public:
+    // The column of the cover that holds `view`, or -1 when it is not a cover
+    // of this row.
+    int columnOf(brls::View* view) const;
+    // Puts the focus on that cover, when it is there and shown.
+    bool focusColumn(int column);
+
+protected:
+    // Called by the row when it makes a cover.
+    void keepTile(MovieTile* tile) { tiles_.push_back(tile); }
+
+    std::vector<MovieTile*> tiles_;
+};
+
 // One row of the grid. Recycled by the RecyclerFrame like any other cell.
-class MovieRow : public brls::RecyclerCell {
+class MovieRow : public TileRowCell {
 public:
     MovieRow();
 
@@ -87,9 +105,6 @@ public:
         const std::map<std::string, WatchBadge>& badges);
     void prepareForReuse() override;
     brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
-
-private:
-    std::vector<MovieTile*> tiles_;
 };
 
 class MovieGridDataSource : public brls::RecyclerDataSource {

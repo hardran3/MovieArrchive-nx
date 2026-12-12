@@ -14,7 +14,7 @@ namespace moviearchive {
 
 // One home shelf: a title and a row of up to 10 compact covers. It is a cell of
 // the RecyclerFrame, like a grid row.
-class HomeShelfCell : public brls::RecyclerCell {
+class HomeShelfCell : public TileRowCell {
 public:
     HomeShelfCell();
 
@@ -29,7 +29,6 @@ public:
 private:
     brls::Label* title_ = nullptr;
     brls::Box* row_ = nullptr;
-    std::vector<MovieTile*> tiles_;
 };
 
 // The shelved home screen, on the same RecyclerFrame as the grid.

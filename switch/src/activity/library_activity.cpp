@@ -105,6 +105,80 @@ bool anyInput()
     return false;
 }
 
+// Where the focus was: the row and the cover in it. A refresh reloads the
+// cells, so the place is taken before the reload and put back after it.
+struct FocusSpot {
+    int row = -1;
+    int column = -1;
+};
+
+// True when the focus is inside that frame. The other screen's rows are also
+// TileRowCells, and their row numbers mean nothing here.
+bool insideFrame(brls::View* view, brls::View* frame)
+{
+    for (brls::View* v = view; v != nullptr; v = v->getParent()) {
+        if (v == frame)
+            return true;
+    }
+    return false;
+}
+
+TileRowCell* rowCellOf(brls::View* view)
+{
+    for (brls::View* v = view; v != nullptr; v = v->getParent()) {
+        if (auto* cell = dynamic_cast<TileRowCell*>(v))
+            return cell;
+    }
+    return nullptr;
+}
+
+FocusSpot spotOf(brls::View* focus)
+{
+    FocusSpot spot;
+    TileRowCell* cell = focus != nullptr ? rowCellOf(focus) : nullptr;
+    if (cell == nullptr)
+        return spot;
+    spot.row = cell->getIndexPath().row;
+    spot.column = cell->columnOf(focus);
+    return spot;
+}
+
+TileRowCell* findRowCell(brls::View* view, int row)
+{
+    if (view == nullptr)
+        return nullptr;
+    if (auto* cell = dynamic_cast<TileRowCell*>(view)) {
+        if (cell->getIndexPath().row == row)
+            return cell;
+    }
+    if (auto* box = dynamic_cast<brls::Box*>(view)) {
+        for (brls::View* child : box->getChildren()) {
+            if (auto* found = findRowCell(child, row))
+                return found;
+        }
+    }
+    return nullptr;
+}
+
+// Scrolls the row back in and puts the focus on the same cover. The frame only
+// keeps the rows near the window, so the scroll comes first.
+void restoreSpot(brls::RecyclerFrame* frame, const FocusSpot& spot)
+{
+    if (frame == nullptr || spot.row < 0)
+        return;
+
+    frame->selectRowAt(brls::IndexPath(0, static_cast<size_t>(spot.row), 0), false);
+
+    TileRowCell* cell = findRowCell(frame, spot.row);
+    if (cell == nullptr) {
+        brls::Application::giveFocus(frame);
+        return;
+    }
+    if (spot.column >= 0 && cell->focusColumn(spot.column))
+        return;
+    brls::Application::giveFocus(cell->getDefaultFocus());
+}
+
 // What the watch state says about each cover, ready for the grid and the
 // shelves: the two keys for the filters and the badges by note id.
 struct WatchMaps {
@@ -489,6 +563,14 @@ void LibraryActivity::refreshHome(const std::shared_ptr<LoadState>& state)
     const WatchMaps maps = watchMapsFor(movies);
     const int64_t bucket = home::bucketFor(static_cast<int64_t>(std::time(nullptr)));
 
+    // The same shelf and cover keep the focus through the reload, so coming back
+    // from a detail screen lands where the viewer was.
+    brls::View* focus = brls::Application::getCurrentFocus();
+    const FocusSpot spot = (state->homeMode && state->homeGrid != nullptr
+                               && insideFrame(focus, state->homeGrid))
+        ? spotOf(focus)
+        : FocusSpot {};
+
     // The shelves hold pointers into the library, which lives in the state, so
     // they stay right until the next library replaces it.
     state->homeSource->setStats(state->stats);
@@ -501,10 +583,14 @@ void LibraryActivity::refreshHome(const std::shared_ptr<LoadState>& state)
     if (state->homeStatus != nullptr && state->homeSource->shelfCount() > 0)
         state->homeStatus->setText("");
 
-    if (!state->focusGiven && state->homeMode && state->homeGrid != nullptr
-        && state->homeSource->shelfCount() > 0) {
-        state->focusGiven = true;
-        LibraryActivity::focusFirstCover(state, 0);
+    if (state->homeMode) {
+        if (spot.row >= 0)
+            restoreSpot(state->homeGrid, spot);
+        else if (!state->focusGiven && state->homeGrid != nullptr
+            && state->homeSource->shelfCount() > 0) {
+            state->focusGiven = true;
+            LibraryActivity::focusFirstCover(state, 0);
+        }
     }
 
     MA_LOG("home: %zu shelves from %zu movies, bucket %lld", state->homeSource->shelfCount(),
@@ -571,6 +657,14 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
 
     MA_STEP("grid: refresh");
 
+    // Back from a detail screen, the same cover keeps the focus: the reload
+    // would otherwise drop it on the first one.
+    brls::View* focus = brls::Application::getCurrentFocus();
+    const FocusSpot spot = (!state->homeMode && state->grid != nullptr
+                               && insideFrame(focus, state->grid))
+        ? spotOf(focus)
+        : FocusSpot {};
+
     // The watch state: seen films for the sort, both flags for the covers.
     const WatchMaps maps = state->library ? watchMapsFor(state->library->movies) : WatchMaps {};
 
@@ -592,12 +686,16 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
     // Home has no header, so the count belongs to All Movies only.
     if (state->status && !state->homeMode)
         state->status->setText(std::to_string(filtered.size()) + " movies");
-    // The first covers take the focus once, so the screen is usable without a
-    // press. Later refreshes leave the focus where the viewer put it.
-    if (!state->focusGiven && !state->homeMode && state->grid != nullptr
-        && state->source->movieCount() > 0) {
-        state->focusGiven = true;
-        LibraryActivity::focusFirstCover(state, 0);
+    // The focus goes back to the cover it was on. Without one, the first covers
+    // take it once, so the screen is usable without a press.
+    if (!state->homeMode) {
+        if (spot.row >= 0) {
+            restoreSpot(state->grid, spot);
+        } else if (!state->focusGiven && state->grid != nullptr
+            && state->source->movieCount() > 0) {
+            state->focusGiven = true;
+            LibraryActivity::focusFirstCover(state, 0);
+        }
     }
 
     if (state->genreLabel)
