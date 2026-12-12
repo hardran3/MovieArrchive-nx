@@ -27,8 +27,6 @@ struct Store {
 // The file is small and holds only these records. Older ones fall away, but a
 // starred film stays: favorites are never pruned.
 constexpr int kMaxEntries = 500;
-// Under this a saved place is not worth a resume: the film barely started.
-constexpr double kMinResumeSeconds = 30.0;
 // Past this part of the film it counts as seen.
 constexpr double kWatchedFraction = 0.95;
 
@@ -51,8 +49,13 @@ const Entry* find(const Store& store, const std::string& key);
 // The record for the key, made when it is missing. `now` is unix seconds.
 Entry& findOrAdd(Store& store, const std::string& key, int64_t now);
 
-// Where to start the player: 0 when there is nothing useful to resume, which
-// is also the case for a watched film.
+// True when the film has a place worth going back to: not seen, a place above
+// 0 s, and not nearly done (that starts again from the top). The Continue shelf
+// and the detail screen both ask this, so a film in Continue always offers
+// Continue at its place. There is no minimum: the player writes 1 s or more.
+bool canResume(const Entry& entry);
+
+// Where to start the player: 0 when canResume() says no.
 double resumePosition(const Store& store, const std::string& key);
 
 // Keeps every favorite, then the newest records up to kMaxEntries in all.

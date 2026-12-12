@@ -392,7 +392,7 @@ Three small features share one store, and a new detail screen holds their button
 - One record: `{ key, positionSeconds, durationSeconds, watched, favorite, updatedAt }`.
 - Key for the record: the YouTube id when the note has one, else the video link, else the note id. A reposted note keeps the same progress. The note id alone would lose it.
 - Load once at start into memory; save when a value changes, at most every 20 s during playback, and at once when the player closes.
-- A record with `position` under 30 s or over 95% of the length counts as "finished or not started": no resume.
+- One rule, `watchstate::canResume()`: a record is resumable when it is not seen, its `position` is above 0 s, and it is not past 95% of the length. There is no minimum. The Continue shelf and the detail screen both ask this, so a film in Continue always offers `Continue at <place>`.
 
 ### Resume (feature 2)
 
@@ -572,6 +572,10 @@ Two faults came from the scrolling frame, not from the shelves:
 1. **The title of the focused shelf stayed above the screen.** `ScrollingFrame::updateScrolling` centred the *small view* with the focus, which on Home is a cover, not the shelf. The cover is 174 tall inside a shelf of 232, so centring the cover pushed the 28 points of title above the top edge. The frame now climbs from the focused view up to the row that is a direct child of its content view, and scrolls to that. On Home that row is the whole shelf, so the title stays in view; on All Movies it is the same row as before.
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
+
+### One rule for "in progress" (2026-12-12)
+
+The shelf took any place above 0 s and the detail screen needed 30 s, so a film stopped at 16 s showed in Continue and offered only `Play`. `watchstate::canResume()` now holds the rule for both, and `resumePosition()` is `canResume() ? position : 0`. `home_sections.cpp` uses it for the shelf, so the two can never disagree again.
 
 ### Focus keeps its place (2026-12-12)
 

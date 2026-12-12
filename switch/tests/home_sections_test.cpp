@@ -180,14 +180,26 @@ int main()
         store.entries.push_back(makeEntry("https://example.test/c2.mp4", 16.0, 600));
         store.entries.push_back(makeEntry("https://example.test/c3.mp4", 300.0, 800, true));  // seen
         store.entries.push_back(makeEntry("https://example.test/gone.mp4", 300.0, 900));  // left
-        store.entries.push_back(makeEntry("https://example.test/c4.mp4", 5000.0, 700));
+        store.entries.push_back(makeEntry("https://example.test/c4.mp4", 2000.0, 700));
         store.entries.push_back(makeEntry("https://example.test/c5.mp4", 0.0, 950));  // no place
+        // 99% of a 3600 s film: nearly done, so the detail screen starts it again
+        // and the shelf must not offer it.
+        store.entries.push_back(makeEntry("https://example.test/c6.mp4", 3590.0, 990));
 
+        // The shelf and the detail screen ask the same rule, so every film here
+        // offers Continue at its place.
         const std::vector<home::Shelf> picked = home::build(library, store, 100);
         assert(picked[0].kind == home::ShelfKind::Continue);
         assert(picked[0].title == "Continue watching");
         assert(idsOf(picked[0]) == (std::vector<std::string> {"c1", "c4", "c2", "c0"}));
-        std::printf("home: Continue is the newest place first, and skips seen and empty\n");
+        for (const auto* movie : picked[0].movies) {
+            const std::string key = watchstate::keyFor(*movie);
+            const watchstate::Entry* entry = watchstate::find(store, key);
+            assert(entry != nullptr);
+            assert(watchstate::resumePosition(store, key) == entry->position);
+        }
+        assert(watchstate::resumePosition(store, "https://example.test/c6.mp4") == 0.0);
+        std::printf("home: Continue is the newest place first, and skips seen, empty and the near end\n");
 
         // The cap holds when more films are in progress.
         watchstate::Store many;

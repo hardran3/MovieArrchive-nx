@@ -195,17 +195,20 @@ Entry& findOrAdd(Store& store, const std::string& key, int64_t now)
     return store.entries.back();
 }
 
+bool canResume(const Entry& entry)
+{
+    if (entry.watched || entry.position <= 0.0)
+        return false;
+    // A film that is nearly done starts again from the top.
+    if (entry.duration > 0.0 && entry.position > entry.duration * kWatchedFraction)
+        return false;
+    return true;
+}
+
 double resumePosition(const Store& store, const std::string& key)
 {
     const Entry* entry = find(store, key);
-    if (entry == nullptr || entry->watched)
-        return 0.0;
-    if (entry->position < kMinResumeSeconds)
-        return 0.0;
-    // A film that is nearly done starts again from the top.
-    if (entry->duration > 0.0 && entry->position > entry->duration * kWatchedFraction)
-        return 0.0;
-    return entry->position;
+    return entry != nullptr && canResume(*entry) ? entry->position : 0.0;
 }
 
 Store& sharedStore()

@@ -79,9 +79,9 @@ std::vector<const Movie*> continueList(const std::vector<Movie>& movies,
 
     std::vector<const watchstate::Entry*> entries;
     for (const auto& entry : store.entries) {
-        // The player only writes a place of 1 s or more, so any saved place of a
-        // film that is not seen belongs here: no minimum.
-        if (entry.watched || entry.position <= 0.0)
+        // One rule for the shelf and the detail screen: a film that is here
+        // offers Continue at its place.
+        if (!watchstate::canResume(entry))
             continue;
         // The film can be gone from the library: the record stays, the cover
         // has nothing to show.

@@ -119,12 +119,25 @@ int main()
     done.duration = 3600.0;
     done.watched = true;
 
-    assert(watchstate::resumePosition(rule, "short") == 0.0);
+    watchstate::Entry& none = watchstate::findOrAdd(rule, "none", 1);
+    none.position = 0.0;
+    none.duration = 3600.0;
+
+    // Any place above 0 s resumes, however early: the Continue shelf shows the
+    // same films, so the two must agree.
+    assert(watchstate::resumePosition(rule, "short") == 20.0);
     assert(watchstate::resumePosition(rule, "middle") == 900.0);
     assert(watchstate::resumePosition(rule, "almost") == 0.0);
     assert(watchstate::resumePosition(rule, "done") == 0.0);
+    assert(watchstate::resumePosition(rule, "none") == 0.0);
     assert(watchstate::resumePosition(rule, "nothere") == 0.0);
-    std::printf("watch: resume skips the start, the near end and seen films\n");
+
+    assert(watchstate::canResume(*watchstate::find(rule, "short")));
+    assert(watchstate::canResume(*watchstate::find(rule, "middle")));
+    assert(!watchstate::canResume(*watchstate::find(rule, "almost")));
+    assert(!watchstate::canResume(*watchstate::find(rule, "done")));
+    assert(!watchstate::canResume(*watchstate::find(rule, "none")));
+    std::printf("watch: resume takes any place above 0, and skips the near end and seen films\n");
 
     // findOrAdd gives one record per key and moves its time.
     watchstate::Store one;
