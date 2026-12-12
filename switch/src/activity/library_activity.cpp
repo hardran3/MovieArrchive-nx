@@ -7,11 +7,15 @@
 #include <set>
 #include <thread>
 
+#include <cmath>
+
 #include "core/bech32.hpp"
+#include "core/home_sections.hpp"
 #include "core/log.hpp"
 #include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 #include "nostr/defaults.hpp"
+#include "ui/home_grid.hpp"
 #include "ui/movie_grid.hpp"
 
 namespace moviearchive {
@@ -73,8 +77,41 @@ brls::Box* makeHintButton(const char* iconName, const std::string& text,
     if (labelOut != nullptr)
         *labelOut = label;
 
-    box->addGestureRecognizer(new brls::TapGestureRecognizer(box, std::move(onClick)));
+    // A hint without a tap does nothing: the A button is not a button here.
+    if (onClick)
+        box->addGestureRecognizer(new brls::TapGestureRecognizer(box, std::move(onClick)));
     return box;
+}
+
+// What the watch state says about each cover, ready for the grid and the
+// shelves: the two keys for the filters and the badges by note id.
+struct WatchMaps {
+    std::set<std::string> watched;
+    std::set<std::string> favorites;
+    std::map<std::string, WatchBadge> badges;
+};
+
+WatchMaps watchMapsFor(const std::vector<Movie>& movies)
+{
+    WatchMaps maps;
+    const watchstate::Store& store = watchstate::sharedStore();
+    for (const auto& movie : movies) {
+        const watchstate::Entry* entry = watchstate::find(store, watchstate::keyFor(movie));
+        if (entry == nullptr)
+            continue;
+
+        WatchBadge badge;
+        badge.watched = entry->watched;
+        badge.inProgress = !entry->watched && entry->position > 0.0;
+        badge.favorite = entry->favorite;
+        if (badge.watched)
+            maps.watched.insert(movie.id);
+        if (badge.favorite)
+            maps.favorites.insert(movie.id);
+        if (badge.watched || badge.inProgress || badge.favorite)
+            maps.badges[movie.id] = badge;
+    }
+    return maps;
 }
 
 const std::vector<SortOption>& sortOptions()
@@ -104,6 +141,14 @@ LibraryActivity::~LibraryActivity()
         state_->favoritesLabel = nullptr;
         state_->grid = nullptr;
         state_->source = nullptr;
+        state_->root = nullptr;
+        state_->allView = nullptr;
+        state_->status = nullptr;
+        state_->headerStatus = nullptr;
+        state_->homeStatus = nullptr;
+        state_->homeView = nullptr;
+        state_->homeGrid = nullptr;
+        state_->homeSource = nullptr;
     }
     // Let the worker finish before the app shuts the sockets down. A thread
     // still inside a TLS read at that point crashes the app.
@@ -134,8 +179,10 @@ void LibraryActivity::onResume()
     // Back from the player: scroll slowly again, and show the new watch state.
     // The player writes the place before it closes, so the badges are fresh.
     brls::Application::setRepeatTiming(kScrollRepeatTrigger, kScrollRepeatInterval);
-    if (state_ != nullptr && state_->library != nullptr)
+    if (state_ != nullptr && state_->library != nullptr) {
         refreshGrid(state_);
+        refreshHome(state_);
+    }
 }
 
 brls::View* LibraryActivity::createContentView()
@@ -144,12 +191,20 @@ brls::View* LibraryActivity::createContentView()
 
     auto* root = new brls::Box(brls::Axis::COLUMN);
     root->setGrow(1.0f);
+    // The focus sits here while a mode has nothing to show, so X and B keep
+    // working on an empty screen.
+    root->setFocusable(true);
+    root->setHideHighlight(true);
 
     state_ = std::make_shared<LoadState>();
+    state_->root = root;
 
     CoverCache::instance().configure("sdmc:/switch/MovieArchive/covers");
 
-    createHeader(root);
+    // All Movies: the header with the controls, then the whole grid.
+    auto* allView = new brls::Box(brls::Axis::COLUMN);
+    allView->setGrow(1.0f);
+    createHeader(allView);
 
     auto* grid = new brls::RecyclerFrame();
     grid->setGrow(1.0f);
@@ -159,30 +214,177 @@ brls::View* LibraryActivity::createContentView()
 
     auto* source = new MovieGridDataSource();
     grid->setDataSource(source, true);
-    root->addView(grid);
+    allView->addView(grid);
+    root->addView(allView);
 
     state_->grid = grid;
     state_->source = source;
+    state_->allView = allView;
 
-    // X picks the genre and Y the sort order. The header buttons stay for
-    // touch, but they do not take the focus, so UP never leaves the grid.
-    root->registerAction("Genre", brls::BUTTON_X, [this](brls::View*) {
-        openGenreDropdown();
+    // Home: the shelves, with no header at all.
+    createHomeView(root);
+
+    // X on Home opens All Movies, where X picks the genre; Y and L are All
+    // Movies only. B comes back from All Movies and does nothing on Home.
+    root->registerAction("All Movies", brls::BUTTON_X, [this](brls::View*) {
+        if (state_ != nullptr && state_->homeMode) {
+            showMode(false);
+        } else {
+            openGenreDropdown();
+        }
         return true;
     });
     root->registerAction("Sort", brls::BUTTON_Y, [this](brls::View*) {
+        if (state_ == nullptr || state_->homeMode)
+            return false;
         openSortDropdown();
         return true;
     });
     root->registerAction("Favorites", brls::BUTTON_LB, [this](brls::View*) {
+        if (state_ == nullptr || state_->homeMode)
+            return false;
         toggleFavorites();
         return true;
     });
+    root->registerAction("Home", brls::BUTTON_B, [this](brls::View*) {
+        if (state_ != nullptr && !state_->homeMode) {
+            showMode(true);
+            return true;
+        }
+        return false;
+    });
 
-    // The card first, so the grid is usable before any relay answers.
+    showMode(true);
+
+    // The card first, so the shelves are usable before any relay answers.
     loadCachedLibrary();
     startLoad();
     return root;
+}
+
+void LibraryActivity::createHomeView(brls::Box* root)
+{
+    auto* home = new brls::Box(brls::Axis::COLUMN);
+    home->setGrow(1.0f);
+    home->setPadding(10.0f, 0.0f, 0.0f, 0.0f);
+
+    auto* grid = new brls::RecyclerFrame();
+    grid->setGrow(1.0f);
+    grid->setPadding(0.0f, 14.0f, 8.0f, 14.0f);
+    grid->estimatedRowHeight = kHomeRowHeight;
+    grid->registerCell("HomeShelf", []() { return new HomeShelfCell(); });
+
+    auto* source = new HomeDataSource();
+    grid->setDataSource(source, true);
+    home->addView(grid);
+
+    state_->homeGrid = grid;
+    state_->homeSource = source;
+
+    // The loading text floats in the middle and goes away with the first shelf.
+    auto* statusBox = new brls::Box(brls::Axis::ROW);
+    statusBox->setPositionType(brls::PositionType::ABSOLUTE);
+    statusBox->setPositionTop(120.0f);
+    statusBox->setWidthPercentage(100.0f);
+    statusBox->setJustifyContent(brls::JustifyContent::CENTER);
+
+    auto* status = new brls::Label();
+    status->setText("Loading from the relays");
+    status->setFontSize(17.0f);
+    status->setTextColor(nvgRGBA(200, 200, 208, 255));
+    statusBox->addView(status);
+    home->addView(statusBox);
+    state_->homeStatus = status;
+
+    // The hints float over the covers in the lower left: they take no room from
+    // the shelves and they never take the focus.
+    auto* hints = new brls::Box(brls::Axis::ROW);
+    hints->setPositionType(brls::PositionType::ABSOLUTE);
+    hints->setPositionLeft(12.0f);
+    hints->setPositionBottom(12.0f);
+    hints->setAlignItems(brls::AlignItems::CENTER);
+    hints->setPadding(6.0f, 10.0f, 6.0f, 10.0f);
+    hints->setCornerRadius(8.0f);
+    hints->setBackgroundColor(nvgRGBA(0, 0, 0, 140));
+    hints->addView(makeHintButton("switch_button_a", "Open", nullptr, nullptr));
+    hints->addView(makeHintButton("switch_button_x", "All Movies", nullptr,
+        [this]() { showMode(false); }));
+    home->addView(hints);
+
+    root->addView(home);
+    state_->homeView = home;
+}
+
+void LibraryActivity::showMode(bool home)
+{
+    if (state_ == nullptr)
+        return;
+
+    state_->homeMode = home;
+    if (state_->homeView != nullptr)
+        state_->homeView->setVisibility(home ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    if (state_->allView != nullptr)
+        state_->allView->setVisibility(home ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+
+    // The progress lines go to the floating label on Home and to the header on
+    // All Movies. The new label starts with the count, or with the loading text
+    // while there is no library yet;
+    state_->status = home ? state_->homeStatus : state_->headerStatus;
+    if (state_->status != nullptr)
+        state_->status->setText(state_->library ? "" : "Loading from the relays");
+    if (home)
+        refreshHome(state_);
+    else
+        refreshGrid(state_);
+
+    const bool hasContent = home
+        ? (state_->homeSource != nullptr && state_->homeSource->shelfCount() > 0)
+        : (state_->library != nullptr);
+    brls::View* focus = hasContent
+        ? (home ? static_cast<brls::View*>(state_->homeGrid) : static_cast<brls::View*>(state_->grid))
+        : static_cast<brls::View*>(state_->root);
+    if (focus != nullptr)
+        brls::Application::giveFocus(focus);
+
+    MA_LOG("activity: %s", home ? "home shelves" : "all movies");
+}
+
+void LibraryActivity::refreshHome(const std::shared_ptr<LoadState>& state)
+{
+    if (state->cancelled || state->homeSource == nullptr)
+        return;
+
+    if (!state->library) {
+        state->homeSource->setShelves({});
+        if (state->homeGrid != nullptr)
+            state->homeGrid->reloadData();
+        return;
+    }
+
+    const std::vector<Movie>& movies = state->library->movies;
+    const WatchMaps maps = watchMapsFor(movies);
+    const int64_t bucket = home::bucketFor(static_cast<int64_t>(std::time(nullptr)));
+
+    // The shelves hold pointers into the library, which lives in the state, so
+    // they stay right until the next library replaces it.
+    state->homeSource->setStats(state->stats);
+    state->homeSource->setBadges(maps.badges);
+    state->homeSource->setShelves(home::build(movies, watchstate::sharedStore(), bucket));
+    if (state->homeGrid != nullptr)
+        state->homeGrid->reloadData();
+
+    // With a shelf on the screen the loading text is no longer needed.
+    if (state->homeStatus != nullptr && state->homeSource->shelfCount() > 0)
+        state->homeStatus->setText("");
+
+    if (!state->focusGiven && state->homeMode && state->homeGrid != nullptr
+        && state->homeSource->shelfCount() > 0) {
+        state->focusGiven = true;
+        brls::Application::giveFocus(state->homeGrid);
+    }
+
+    MA_LOG("home: %zu shelves from %zu movies, bucket %lld", state->homeSource->shelfCount(),
+        movies.size(), static_cast<long long>(bucket));
 }
 
 void LibraryActivity::createHeader(brls::Box* root)
@@ -203,6 +405,7 @@ void LibraryActivity::createHeader(brls::Box* root)
     status->setMarginLeft(16.0f);
     bar->addView(status);
     state_->status = status;
+    state_->headerStatus = status;
 
     auto* spacer = new brls::Box(brls::Axis::ROW);
     spacer->setGrow(1.0f);
@@ -245,35 +448,15 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
     MA_STEP("grid: refresh");
 
     // The watch state: seen films for the sort, both flags for the covers.
-    std::set<std::string> watched;
-    std::set<std::string> favorites;
-    std::map<std::string, WatchBadge> badges;
-    {
-        const watchstate::Store& store = watchstate::sharedStore();
-        if (state->library) {
-            for (const auto& movie : state->library->movies) {
-                const watchstate::Entry* entry = watchstate::find(store, watchstate::keyFor(movie));
-                if (entry == nullptr)
-                    continue;
-                WatchBadge badge;
-                badge.watched = entry->watched;
-                badge.inProgress = !entry->watched && entry->position > 0.0;
-                badge.favorite = entry->favorite;
-                if (badge.watched)
-                    watched.insert(movie.id);
-                if (badge.favorite)
-                    favorites.insert(movie.id);
-                if (badge.watched || badge.inProgress || badge.favorite)
-                    badges[movie.id] = badge;
-            }
-        }
-    }
+    const WatchMaps maps = state->library ? watchMapsFor(state->library->movies) : WatchMaps {};
 
     std::vector<const Movie*> filtered;
-    if (state->library)
-        filtered = filterAndSort(state->library->movies, state->filter, &watched, &favorites);
+    if (state->library) {
+        filtered = filterAndSort(state->library->movies, state->filter, &maps.watched,
+            &maps.favorites);
+    }
 
-    state->source->setBadges(badges);
+    state->source->setBadges(maps.badges);
     state->source->setMovies(filtered);
     if (state->grid)
         state->grid->reloadData();
@@ -282,8 +465,17 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
         state->filter.genre.c_str(), sortLabel(state->filter.sort),
         state->library ? state->library->movies.size() : 0U);
 
-    if (state->status)
+    // Home has no header, so the count belongs to All Movies only.
+    if (state->status && !state->homeMode)
         state->status->setText(std::to_string(filtered.size()) + " movies");
+    // The first covers take the focus once, so the screen is usable without a
+    // press. Later refreshes leave the focus where the viewer put it.
+    if (!state->focusGiven && !state->homeMode && state->grid != nullptr
+        && state->source->movieCount() > 0) {
+        state->focusGiven = true;
+        brls::Application::giveFocus(state->grid);
+    }
+
     if (state->genreLabel)
         state->genreLabel->setText("Genre: " + state->filter.genre);
     if (state->sortLabel)
@@ -423,6 +615,7 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
             return;
         state->library = library;
         LibraryActivity::refreshGrid(state);
+        LibraryActivity::refreshHome(state);
     });
 
     std::vector<std::string> ids;
@@ -462,6 +655,7 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
         if (state->source)
             state->source->setStats(stats);
         LibraryActivity::refreshGrid(state);
+        LibraryActivity::refreshHome(state);
     });
 
     MA_STEP("worker: done");
@@ -489,6 +683,7 @@ void LibraryActivity::loadCachedLibrary()
         librarycache::describeAge(snapshot.newestNote, now).c_str());
 
     refreshGrid(state_);
+    refreshHome(state_);
 }
 
 void LibraryActivity::startLoad()

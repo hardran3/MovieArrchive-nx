@@ -70,8 +70,6 @@ private:
     brls::Box* badge_ = nullptr;
     brls::Box* seenBadge_ = nullptr;
     brls::Box* watchingBadge_ = nullptr;
-    brls::Label* seenText_ = nullptr;
-    brls::Label* watchingText_ = nullptr;
     brls::Label* star_ = nullptr;
     brls::Label* title_ = nullptr;
     brls::Label* meta_ = nullptr;
@@ -99,6 +97,7 @@ public:
     void setMovies(const std::vector<const Movie*>& movies);
     void setStats(const std::map<std::string, SocialCount>& stats);
     void setBadges(const std::map<std::string, WatchBadge>& badges);
+    size_t movieCount() const { return movies_.size(); }
 
     int numberOfRows(brls::RecyclerFrame* recycler, int section) override;
     brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;

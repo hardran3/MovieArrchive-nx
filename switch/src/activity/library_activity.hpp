@@ -16,9 +16,13 @@
 
 namespace moviearchive {
 
+class HomeDataSource;
 class MovieGridDataSource;
 
-// The library screen: header with genre and sort buttons, then the cover grid.
+// The main screen, in two modes: the Home shelves and the All Movies grid. The
+// library is loaded once, in either mode, and both modes draw from it.
+// Home has no header: the loading text and the button hints float over the
+// covers. X opens All Movies, and B there comes back to Home.
 class LibraryActivity : public brls::Activity {
 public:
     LibraryActivity();
@@ -36,15 +40,29 @@ private:
         std::map<std::string, SocialCount> stats;
         LibraryFilter filter;
         librarycache::Snapshot cached;  // what the card had, empty when there is no cache
-        brls::Label* status = nullptr;
+        brls::Label* status = nullptr;        // the one that shows now
+        brls::Label* headerStatus = nullptr;  // in the header of All Movies
+        brls::Label* homeStatus = nullptr;    // floating on Home
         brls::Label* genreLabel = nullptr;
         brls::Label* sortLabel = nullptr;
         brls::Label* favoritesLabel = nullptr;
         brls::RecyclerFrame* grid = nullptr;
         MovieGridDataSource* source = nullptr;
+        // Home mode: the shelves, and the view that holds them.
+        bool homeMode = true;
+        bool focusGiven = false;  // the first shelf takes the focus once
+        brls::Box* root = nullptr;     // takes the focus when a mode is empty
+        brls::Box* allView = nullptr;  // the header and the grid
+        brls::Box* homeView = nullptr;
+        brls::RecyclerFrame* homeGrid = nullptr;
+        HomeDataSource* homeSource = nullptr;
     };
 
     void createHeader(brls::Box* root);
+    void createHomeView(brls::Box* root);
+    // Switches between the shelves and the grid, and moves the status text and
+    // the focus with it.
+    void showMode(bool home);
     void loadCachedLibrary();
     void startLoad();
     static void runWorker(const std::shared_ptr<LoadState>& state);
@@ -54,6 +72,7 @@ private:
     void toggleFavorites();
 
     static void refreshGrid(const std::shared_ptr<LoadState>& state);
+    static void refreshHome(const std::shared_ptr<LoadState>& state);
 
     std::shared_ptr<LoadState> state_;
     std::thread worker_;

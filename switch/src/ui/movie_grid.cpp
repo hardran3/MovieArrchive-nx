@@ -23,8 +23,7 @@ WatchBadge badgeFor(const std::map<std::string, WatchBadge>& badges, const std::
 }
 
 // A small box in a corner of the cover, with one short word in it.
-brls::Box* cornerBadge(const char* text, NVGcolor color, float fontSize, float pad, float inset,
-    brls::Label** labelOut = nullptr)
+brls::Box* cornerBadge(const char* text, NVGcolor color, float fontSize, float pad, float inset)
 {
     auto* box = new brls::Box(brls::Axis::ROW);
     box->setBackgroundColor(color);
@@ -40,8 +39,6 @@ brls::Box* cornerBadge(const char* text, NVGcolor color, float fontSize, float p
     label->setFontSize(fontSize);
     label->setTextColor(nvgRGB(255, 255, 255));
     box->addView(label);
-    if (labelOut != nullptr)
-        *labelOut = label;
     return box;
 }
 
@@ -54,8 +51,10 @@ MovieTile::MovieTile(bool compact)
     setFocusable(true);
     setWidthPercentage(compact ? 100.0f / static_cast<float>(kHomeColumns)
                                : 100.0f / static_cast<float>(kColumns));
+    // 10 tiles of a tenth of the row, so the padding leaves the cover 116 wide
+    // with 4 points of air on each side.
     const float upDown = compact ? 4.0f : 7.0f;
-    const float side = compact ? 6.0f : 7.0f;
+    const float side = compact ? 4.0f : 7.0f;
     setPadding(upDown, side, upDown, side);
 
     const float coverWidth = compact ? kHomeCoverWidth : kCoverWidth;
@@ -98,11 +97,10 @@ MovieTile::MovieTile(bool compact)
 
     // Seen and in progress, on the other corner: green for a finished film,
     // amber for one that was left in the middle.
-    seenBadge_ = cornerBadge("Seen", nvgRGBA(46, 140, 88, 240), badgeFont, badgePad, badgeInset,
-        &seenText_);
+    seenBadge_ = cornerBadge("Seen", nvgRGBA(46, 140, 88, 240), badgeFont, badgePad, badgeInset);
     cover->addView(seenBadge_);
     watchingBadge_ = cornerBadge("Watching", nvgRGBA(196, 132, 40, 240), badgeFont, badgePad,
-        badgeInset, &watchingText_);
+        badgeInset);
     cover->addView(watchingBadge_);
 
     // A gold star for a favorite. It sits in the lower corner, so it covers
