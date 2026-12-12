@@ -16,6 +16,7 @@
 #include "media/cover_cache.hpp"
 #include "nostr/defaults.hpp"
 #include "ui/home_grid.hpp"
+#include "ui/input.hpp"
 #include "ui/movie_grid.hpp"
 
 namespace moviearchive {
@@ -89,21 +90,6 @@ brls::Box* makeHintButton(const char* iconName, const std::string& text,
 constexpr double kHintsHoldMs = 5000.0;
 constexpr double kHintsFadeMs = 200.0;
 constexpr double kHintsTickMs = 40.0;
-constexpr float kStickMoved = 0.35f;  // axes run from -1 to 1, 0 is the middle
-
-bool anyInput()
-{
-    const brls::ControllerState& state = brls::Application::getControllerState();
-    for (bool down : state.buttons) {
-        if (down)
-            return true;
-    }
-    for (float axis : state.axes) {
-        if (std::fabs(axis) > kStickMoved)
-            return true;
-    }
-    return false;
-}
 
 // Where the focus was: the row and the cover in it. A refresh reloads the
 // cells, so the place is taken before the reload and put back after it.
@@ -492,7 +478,7 @@ void LibraryActivity::tickHints(const std::shared_ptr<LoadState>& state)
         state->hintsLastPressMs = nowMs;
 
     // Any input starts the 5 s again, so a held stick keeps the hints up.
-    if (anyInput())
+    if (anyControllerInput())
         state->hintsLastPressMs = nowMs;
 
     const float target = nowMs - state->hintsLastPressMs < kHintsHoldMs ? 1.0f : 0.0f;

@@ -573,6 +573,10 @@ Two faults came from the scrolling frame, not from the shelves:
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
 
+### One any-input check (2026-12-12)
+
+`ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
+
 ### Review of the one rule (2026-12-12)
 
 - The `Watching` badge had its own test, `position > 0`. A film at 97% showed the badge and was not on the shelf, and its detail screen said `Play`. It asks `canResume()` now.
