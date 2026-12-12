@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -305,6 +306,17 @@ void testLibraryModel()
     filter.sort = SortOption::UploadDate;
     check(joinIds(filterAndSort(movies, filter)) == "m4,m2,m3,m1,m6,m5", "sort by upload date",
         joinIds(filterAndSort(movies, filter)));
+
+    // Unwatched first: the seen films go last, and each part keeps the date order.
+    filter.sort = SortOption::UnwatchedFirst;
+    const std::set<std::string> watchedKeys {"m2", "m3"};
+    check(joinIds(filterAndSort(movies, filter, &watchedKeys)) == "m4,m1,m6,m5,m2,m3",
+        "unwatched first, seen films last",
+        joinIds(filterAndSort(movies, filter, &watchedKeys)));
+    check(joinIds(filterAndSort(movies, filter)) == "m4,m2,m3,m1,m6,m5",
+        "without a watch state every film counts as unseen",
+        joinIds(filterAndSort(movies, filter)));
+    filter.sort = SortOption::UploadDate;
 
     filter.genre = "Horror";
     filter.search = "thing";

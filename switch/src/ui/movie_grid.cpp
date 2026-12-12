@@ -16,6 +16,32 @@ SocialCount statsFor(const std::map<std::string, SocialCount>& stats, const std:
     return it == stats.end() ? SocialCount{} : it->second;
 }
 
+WatchBadge badgeFor(const std::map<std::string, WatchBadge>& badges, const std::string& id)
+{
+    const auto it = badges.find(id);
+    return it == badges.end() ? WatchBadge{} : it->second;
+}
+
+// A small box in a corner of the cover, with one short word in it.
+brls::Box* cornerBadge(const char* text, NVGcolor color)
+{
+    auto* box = new brls::Box(brls::Axis::ROW);
+    box->setBackgroundColor(color);
+    box->setCornerRadius(4.0f);
+    box->setPadding(3.0f, 6.0f, 3.0f, 6.0f);
+    box->setPositionType(brls::PositionType::ABSOLUTE);
+    box->setPositionTop(6.0f);
+    box->setPositionRight(6.0f);
+    box->setVisibility(brls::Visibility::GONE);
+
+    auto* label = new brls::Label();
+    label->setText(text);
+    label->setFontSize(12.0f);
+    label->setTextColor(nvgRGB(255, 255, 255));
+    box->addView(label);
+    return box;
+}
+
 }  // namespace
 
 MovieTile::MovieTile()
@@ -57,6 +83,13 @@ MovieTile::MovieTile()
     badge_->addView(badgeText);
     cover->addView(badge_);
 
+    // Seen and in progress, on the other corner: green for a finished film,
+    // amber for one that was left in the middle.
+    seenBadge_ = cornerBadge("Seen", nvgRGBA(46, 140, 88, 240));
+    cover->addView(seenBadge_);
+    watchingBadge_ = cornerBadge("Watching", nvgRGBA(196, 132, 40, 240));
+    cover->addView(watchingBadge_);
+
     addView(cover);
 
     title_ = new brls::Label();
@@ -91,7 +124,7 @@ MovieTile::~MovieTile()
         token_->alive = false;
 }
 
-void MovieTile::setMovie(const Movie& movie, const SocialCount& stats)
+void MovieTile::setMovie(const Movie& movie, const SocialCount& stats, const WatchBadge& badge)
 {
     if (token_)
         token_->alive = false;
@@ -113,6 +146,11 @@ void MovieTile::setMovie(const Movie& movie, const SocialCount& stats)
     setText(stats_, shownStats_,
         std::to_string(stats.likes) + " likes   " + formatSats(stats.zaps));
     badge_->setVisibility(movie.isYouTube ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    if (seenBadge_ != nullptr)
+        seenBadge_->setVisibility(badge.watched ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+    if (watchingBadge_ != nullptr)
+        watchingBadge_->setVisibility(
+            badge.inProgress && !badge.watched ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
 
     MA_STEP("tile: cover");
     coverPath_.clear();
@@ -201,7 +239,8 @@ MovieRow::MovieRow()
 }
 
 void MovieRow::setMovies(const std::vector<Movie>& movies, size_t start,
-    const std::map<std::string, SocialCount>& stats)
+    const std::map<std::string, SocialCount>& stats,
+    const std::map<std::string, WatchBadge>& badges)
 {
     MA_STEP("row: fill tiles");
     for (int i = 0; i < kColumns; i++) {
@@ -209,7 +248,8 @@ void MovieRow::setMovies(const std::vector<Movie>& movies, size_t start,
         const size_t index = start + static_cast<size_t>(i);
         if (index < movies.size()) {
             tile->setVisibility(brls::Visibility::VISIBLE);
-            tile->setMovie(movies[index], statsFor(stats, movies[index].id));
+            tile->setMovie(movies[index], statsFor(stats, movies[index].id),
+                badgeFor(badges, movies[index].id));
         } else {
             tile->prepareForReuse();
             tile->setVisibility(brls::Visibility::GONE);
@@ -262,6 +302,11 @@ void MovieGridDataSource::setStats(const std::map<std::string, SocialCount>& sta
     stats_ = stats;
 }
 
+void MovieGridDataSource::setBadges(const std::map<std::string, WatchBadge>& badges)
+{
+    badges_ = badges;
+}
+
 int MovieGridDataSource::numberOfRows(brls::RecyclerFrame* recycler, int section)
 {
     (void)recycler;
@@ -279,7 +324,7 @@ brls::RecyclerCell* MovieGridDataSource::cellForRow(brls::RecyclerFrame* recycle
         row = new MovieRow();
         row->reuseIdentifier = "MovieRow";
     }
-    row->setMovies(movies_, static_cast<size_t>(index.row) * kColumns, stats_);
+    row->setMovies(movies_, static_cast<size_t>(index.row) * kColumns, stats_, badges_);
 
     // Read ahead: the rows just before and after this one, so a scroll finds
     // its covers almost ready. They wait behind the covers that are on screen.

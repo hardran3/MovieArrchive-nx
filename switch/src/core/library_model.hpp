@@ -1,5 +1,6 @@
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,7 @@ enum class SortOption {
     ReleaseYear,
     Likes,
     Zaps,
+    UnwatchedFirst,
 };
 
 struct LibraryFilter {
@@ -28,7 +30,10 @@ std::vector<std::string> collectGenres(const std::vector<Movie>& movies, int min
 bool matchesFilter(const Movie& movie, const LibraryFilter& filter);
 
 // Pointers into `movies`, ordered like filteredMovies in App.tsx.
-std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies, const LibraryFilter& filter);
+// `watchedKeys` is used by SortOption::UnwatchedFirst: those movies go last,
+// and the rest keep the latest-first order. Without it nothing counts as seen.
+std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies,
+    const LibraryFilter& filter, const std::set<std::string>* watchedKeys = nullptr);
 
 // 500 -> "500 sats", 3400 -> "3.4k sats". Same shape as the TypeScript tile.
 std::string formatSats(int sats);

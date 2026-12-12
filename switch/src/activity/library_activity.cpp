@@ -4,10 +4,12 @@
 #include <chrono>
 #include <ctime>
 #include <exception>
+#include <set>
 #include <thread>
 
 #include "core/bech32.hpp"
 #include "core/log.hpp"
+#include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 #include "nostr/defaults.hpp"
 #include "ui/movie_grid.hpp"
@@ -26,6 +28,8 @@ const char* sortLabel(SortOption option)
         return "Likes";
     case SortOption::Zaps:
         return "Zaps";
+    case SortOption::UnwatchedFirst:
+        return "Unwatched first";
     case SortOption::UploadDate:
     default:
         return "Latest";
@@ -81,6 +85,7 @@ const std::vector<SortOption>& sortOptions()
         SortOption::ReleaseYear,
         SortOption::Likes,
         SortOption::Zaps,
+        SortOption::UnwatchedFirst,
     };
     return options;
 }
@@ -125,8 +130,11 @@ void LibraryActivity::willAppear(bool resetState)
 
 void LibraryActivity::onResume()
 {
-    // Back from the player: scroll slowly again.
+    // Back from the player: scroll slowly again, and show the new watch state.
+    // The player writes the place before it closes, so the badges are fresh.
     brls::Application::setRepeatTiming(kScrollRepeatTrigger, kScrollRepeatInterval);
+    if (state_ != nullptr && state_->library != nullptr)
+        refreshGrid(state_);
 }
 
 brls::View* LibraryActivity::createContentView()
@@ -214,10 +222,33 @@ void LibraryActivity::refreshGrid(const std::shared_ptr<LoadState>& state)
         return;
 
     MA_STEP("grid: refresh");
+
+    // The watch state: seen films for the sort, both flags for the covers.
+    std::set<std::string> watched;
+    std::map<std::string, WatchBadge> badges;
+    {
+        const watchstate::Store& store = watchstate::sharedStore();
+        if (state->library) {
+            for (const auto& movie : state->library->movies) {
+                const watchstate::Entry* entry = watchstate::find(store, watchstate::keyFor(movie));
+                if (entry == nullptr)
+                    continue;
+                WatchBadge badge;
+                badge.watched = entry->watched;
+                badge.inProgress = !entry->watched && entry->position > 0.0;
+                if (badge.watched)
+                    watched.insert(movie.id);
+                if (badge.watched || badge.inProgress)
+                    badges[movie.id] = badge;
+            }
+        }
+    }
+
     std::vector<const Movie*> filtered;
     if (state->library)
-        filtered = filterAndSort(state->library->movies, state->filter);
+        filtered = filterAndSort(state->library->movies, state->filter, &watched);
 
+    state->source->setBadges(badges);
     state->source->setMovies(filtered);
     if (state->grid)
         state->grid->reloadData();

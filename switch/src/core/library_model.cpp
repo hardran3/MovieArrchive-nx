@@ -79,7 +79,8 @@ bool matchesFilter(const Movie& movie, const LibraryFilter& filter)
     return true;
 }
 
-std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies, const LibraryFilter& filter)
+std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies,
+    const LibraryFilter& filter, const std::set<std::string>* watchedKeys)
 {
     std::vector<const Movie*> result;
     result.reserve(movies.size());
@@ -115,11 +116,20 @@ std::vector<const Movie*> filterAndSort(const std::vector<Movie>& movies, const 
             if (a->zapAmount != b->zapAmount)
                 return a->zapAmount > b->zapAmount;
             return compareTitles(a->title, b->title) < 0;
+        case SortOption::UnwatchedFirst:
         case SortOption::UploadDate:
         default:
             return a->createdAt > b->createdAt;
         }
     });
+
+    // The latest-first order stays inside each part: unseen films first, seen
+    // ones after them.
+    if (filter.sort == SortOption::UnwatchedFirst && watchedKeys != nullptr) {
+        std::stable_partition(result.begin(), result.end(), [watchedKeys](const Movie* movie) {
+            return watchedKeys->count(movie->id) == 0;
+        });
+    }
     return result;
 }
 

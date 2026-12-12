@@ -21,13 +21,19 @@ constexpr float kCoverWidth = 163.0f;
 constexpr float kCoverHeight = 245.0f;
 constexpr float kRowHeight = 313.0f;
 
+// What the app remembers about a movie, as the cover shows it.
+struct WatchBadge {
+    bool watched = false;     // past 90% of the film
+    bool inProgress = false;  // stopped in the middle
+};
+
 // One cover with its title, year, likes and zap total.
 class MovieTile : public brls::Box {
 public:
     MovieTile();
     ~MovieTile() override;
 
-    void setMovie(const Movie& movie, const SocialCount& stats);
+    void setMovie(const Movie& movie, const SocialCount& stats, const WatchBadge& badge = {});
     void prepareForReuse();
     void setCoverPath(const std::string& path);
 
@@ -49,6 +55,8 @@ private:
     int coverTexture_ = 0;    // what the image shows now
     brls::Image* image_ = nullptr;
     brls::Box* badge_ = nullptr;
+    brls::Box* seenBadge_ = nullptr;
+    brls::Box* watchingBadge_ = nullptr;
     brls::Label* title_ = nullptr;
     brls::Label* meta_ = nullptr;
     brls::Label* stats_ = nullptr;
@@ -61,7 +69,8 @@ public:
     MovieRow();
 
     void setMovies(const std::vector<Movie>& movies, size_t start,
-        const std::map<std::string, SocialCount>& stats);
+        const std::map<std::string, SocialCount>& stats,
+        const std::map<std::string, WatchBadge>& badges);
     void prepareForReuse() override;
     brls::View* getNextFocus(brls::FocusDirection direction, brls::View* currentView) override;
 
@@ -73,6 +82,7 @@ class MovieGridDataSource : public brls::RecyclerDataSource {
 public:
     void setMovies(const std::vector<const Movie*>& movies);
     void setStats(const std::map<std::string, SocialCount>& stats);
+    void setBadges(const std::map<std::string, WatchBadge>& badges);
 
     int numberOfRows(brls::RecyclerFrame* recycler, int section) override;
     brls::RecyclerCell* cellForRow(brls::RecyclerFrame* recycler, brls::IndexPath index) override;
@@ -85,6 +95,7 @@ private:
 
     std::vector<Movie> movies_;
     std::map<std::string, SocialCount> stats_;
+    std::map<std::string, WatchBadge> badges_;  // by note id
 };
 
 }  // namespace moviearchive
