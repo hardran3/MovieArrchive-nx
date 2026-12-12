@@ -506,61 +506,72 @@ All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switc
 6. **archive.org** throttles (429) and some items are dark (403). Handled in M3 with the `is_dark` check and a descriptive User-Agent.
 7. **RAM.** Switch homebrew gets a small heap by default. Borealis plus mpv plus JSON caches needs a raised heap size in the NPDM/`__nx_heap_size`. Checked in M0.
 
-## 6j. Home screen with sections (plan, 2026-12-12)
+## 6j. Home screen with sections (plan, revised 2026-12-12)
 
-The app starts on a **Home** screen of one-row shelves. The current grid becomes the **All Movies** screen, which keeps the genre, sort and favorites controls. Nothing else changes: a cover still opens the detail screen, and `A` there still plays.
+The app starts on a **Home** screen of one-row shelves. It has no header. The current grid becomes the **All Movies** screen, which keeps the genre, sort and favorites controls. A cover still opens the detail screen, and `A` there still plays.
 
 ### The shelves, top to bottom
 
-1. **Continue watching** — films with a saved place of 30 s or more that are not seen, newest place first. 8 covers.
-2. **Newest** — the 8 newest notes by `createdAt`, newest first.
-3. **Top rated** — the top 25% by likes plus the top 25% by zaps, joined, shuffled, 8 covers.
-4. **Genre shelves** — up to 4 genres that hold 10 or more films, in a random order, 8 random films from each.
+1. **Continue watching** — films with a saved place of 30 s or more that are not seen, newest place first. 10 covers.
+2. **Newest** — the 10 newest notes by `createdAt`, newest first.
+3. **Top rated** — the top 25% by likes plus the top 25% by zaps, joined, shuffled, 10 covers.
+4. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
 
-A shelf with no films is not shown, title and all. With 7 shelves the screen scrolls; about two shelves fit on a 720 point screen.
+A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress. Nine shelves at most. Three shelves show at once; the rest is a scroll.
 
-### Sizes
+### The screen has no header
 
-- 8 tiles per shelf, one row, no wrap: 160 points each, cover 146x219, shelf 324 points with its title.
-- The tile keeps its look (title, year, likes, zaps) and its badges: YouTube, `Seen`, `Watching`, the gold star.
-- `movie_grid.hpp` gets a second set of sizes for the home shelves; the All Movies grid keeps `kColumns = 7` and its sizes.
+- The first shelf starts at the top of the screen, with 10 points of air above its title.
+- No title bar, no movie count, no Genre, Sort or Favorites pills. Those stay on All Movies.
+- The loading and error text floats: `Loading from the relays` in the middle of the screen, over the covers, until the first shelf is ready. Then it goes away.
+- Control hints float above the covers in the lower left corner: a small dark box with `A Open`, `X All Movies`. They are not focusable and they draw over the tiles, so they take no room from the shelves. The box is 28 points high, 12 points from the left and bottom edges, and it fades out 5 s after the last button press, like the player overlay.
+- All Movies keeps its own header, since that is where the controls live.
+
+### Sizes: 10 covers and 3 shelves on a 720 point screen
+
+- 10 tiles per shelf, one row, no wrap. Each tile is 128 points wide, the cover 116x174 (the same 2:3 shape).
+- Under a cover there is one line: the title, 13 points. The year, likes and zaps lines are not drawn on Home. They stay on All Movies, where the covers are bigger.
+- A shelf is 228 points: title 28, cover 174, title line 20, air 6. Three shelves take 684 of the 720 points, so three shelves and a hint of the fourth show at once.
+- The badges stay: YouTube, `Seen`, `Watching`, the gold star. They are made smaller for Home (10 point text, 3 point padding).
+- `MovieTile` gets a compact mode for Home: no meta and stats lines, smaller badges. `movie_grid.hpp` gets the Home sizes next to the All Movies sizes.
 
 ### The six hour change
 
 - One number decides the shuffle: `bucket = floor(unixNow / 21600)`. It changes at 00:00, 06:00, 12:00 and 18:00.
 - The picker is a plain function: `buildHomeSections(movies, watchStore, bucket)`. The same library and the same bucket always give the same shelves, so a refresh after playback does not move the random shelves; only the Continue shelf changes.
 - The bucket is read when the screen is built and on `onResume` (back from the player or from All Movies). No timer: a shelf changes under your finger only if the bucket rolls over while you are away.
-- A small own shuffle (xorshift on the bucket, `std::mt19937` is fine too) keeps it off the card and easy to test.
+- The shuffle is a small own generator (xorshift on the bucket), so it is easy to test and it writes nothing to the card.
 
 ### Rows built from the watch state
 
 - The Continue shelf needs a note for each record: map `keyFor(movie)` to the note, skip a record whose film left the library, and skip `watched` ones.
 - A repost (two notes, one video) is shown once per shelf: a shelf keeps one note per key.
-- Nothing on the home screen is filtered by genre, sort or favorites. Those stay on All Movies, where they already work.
+- Nothing on Home is filtered by genre, sort or favorites. Those stay on All Movies, where they already work.
 
 ### Screens and buttons
 
 - New `activity/home_activity.{hpp,cpp}` starts first. `main.cpp` pushes it instead of `LibraryActivity`.
 - New `core/home_sections.{hpp,cpp}` holds the picker and the shelf struct, so the host test can check it without the UI.
-- New `ui/home_grid.{hpp,cpp}`: one `RecyclerCell` per shelf (a title and a row of up to 8 `MovieTile`s), on the same `RecyclerFrame`. A cell's `getNextFocus` keeps left and right inside the shelf, and up and down go to the shelf above or below.
-- Header of Home: `Movie Archive`, the count, and an `All Movies` pill. `X` opens All Movies too.
-- `LibraryActivity` keeps its header (genre, sort, favorites) and gains one thing: `B` there goes back to Home, which is the screen below it on the stack.
+- New `ui/home_grid.{hpp,cpp}`: one `RecyclerCell` per shelf (a title and a row of up to 10 compact `MovieTile`s), on the same `RecyclerFrame`. `getNextFocus` keeps left and right inside the shelf; up and down go to the shelf above or below.
+- `X`, and the floating `X All Movies` hint, push `LibraryActivity`. `B` there goes back to Home, which is the screen below it on the stack.
+- Home shows the detail screen on `A`, as the grid does now. After a film, `B` in the player lands on Home.
 
 ### Milestones
 
 1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one.
-2. `ui/home_grid` on a `RecyclerFrame`, with one shelf and the fixed shelves. Check on the device: two rows, the scroll, the focus, the covers.
+2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers.
 3. `HomeActivity` first, `LibraryActivity` pushed from it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home.
-4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the shelves take their badges.
-5. `PLAN.md` and the log lines kept current.
+4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade.
+5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
 
 ### Issues I see
 
-1. **Room.** Two shelves on a screen means a lot of scrolling for seven shelves. 10 smaller tiles (128 wide covers) would show more, but the text under a cover gets small at that width. I plan 8 tiles and one shelf per row.
-2. **A film can move or leave.** A top-25% pick rotates out for 6 hours, and a genre shelf shows 8 of maybe 60. All Movies is always the complete answer, and the `Likes` sort is the stable order.
-3. **Covers keep coming.** Each 6 hour change asks for covers of films the card has not drawn yet. They are cached in `sdmc:/switch/MovieArchive/covers`, so the cost is bandwidth, not the card. The cover folder never shrinks today; a later cleanup could drop the oldest files.
-4. **Small libraries.** Under about 12 films the top 25% cut is nearly all of them, and under 10 in a genre there is no genre shelf. I plan a floor of 12 films for Top rated, below which it shows the 8 best by likes then zaps.
+1. **Covers are small.** 116 points wide on 1280 is about a third of the old cover. A title is one line, so a long title is cut. This is the price of 10 covers and 3 shelves; All Movies keeps the big covers.
+2. **Nine shelves means scrolling.** Three show at once. That is fine if the Continue shelf is at the top: the usual action is the top shelf and the second one.
+3. **A film can move or leave.** A top-25% pick rotates out for 6 hours, and a genre shelf shows 10 of maybe 60. All Movies is always the complete answer, and the `Likes` sort is the stable order.
+4. **Covers keep coming.** Each 6 hour change asks for covers the card has not drawn yet. They are cached in `sdmc:/switch/MovieArchive/covers`, so the cost is bandwidth, not the card. The folder never shrinks today; a later cleanup could drop the oldest files.
 5. **Reposts.** De-duplication by watch key means one video, one cover, in each shelf. The same film can still appear in two shelves (Newest and a genre), which is normal for this kind of screen.
-6. **A row with 3 films.** A short Continue shelf is not padded; it just ends. The focus can move past it to the next shelf.
-7. **Memory.** The cover store keeps up to 400 pictures at 270 px wide. Home shows more different covers, so it will reach that cap more often. If the device shows repeated cover loads, the next step is a smaller cap (250), not a rewrite.
-8. **No search.** The home screen has no search box and the console has no keyboard, so the genre and sort controls on All Movies stay the way to find something.
+6. **A row with 3 films.** A short Continue shelf is not padded; it just ends, and the focus moves on to the next shelf.
+7. **Memory.** The cover store keeps up to 400 pictures at 270 px wide, which is more than a 116 point cover needs. After Home is in, the texture width can drop to 200 if the device shows a gain; it is a one line change.
+8. **No search.** Home has no search box and the console has no keyboard, so the genre and sort controls on All Movies stay the way to find something.
+9. **The floating hints sit over a cover.** In the lower left they cover part of the third shelf. They fade after 5 s, and they come back on a button press.
