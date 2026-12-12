@@ -1,0 +1,29 @@
+--- a/library/lib/views/recycler.cpp
++++ b/library/lib/views/recycler.cpp
+@@ -198,18 +198,19 @@
+         return cell != nullptr ? cell->getDefaultFocus() : nullptr;
+     };
+ 
+-    // The target row may be outside the rows kept in memory: the frame only
+-    // holds the rows in view. Scroll it back in and focus it, instead of
+-    // leaving the grid. Without this, UP from the top row of the window threw
+-    // the focus out to the header.
++    // Put the row we move to at the top of the window, whether or not it was
++    // still in memory. Only the rows that had to be loaded were scrolled to
++    // before, so moving back up left the frame where it was and cut the top of
++    // the row: a home shelf lost its title that way.
+     long targetIndex = currentIndex + offset;
+-    View* targetCell = loadedCellAt(targetIndex);
+-    if (targetCell == nullptr && targetIndex >= 0
+-        && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))
++    View* targetCell = nullptr;
++    if (targetIndex >= 0 && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))
+     {
+         this->selectRowAt(this->cacheIndexPathData[static_cast<size_t>(targetIndex)], false);
+         targetCell = loadedCellAt(targetIndex);
+     }
++    else
++        targetCell = loadedCellAt(targetIndex);
+ 
+     View* currentFocus = cellFocus(targetCell);
+ 

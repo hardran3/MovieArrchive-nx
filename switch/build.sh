@@ -6,6 +6,32 @@ set -euo pipefail
 IMG=docker.io/devkitpro/devkita64:latest
 cd "$(dirname "$0")"
 
+# The libraries under library/ are clones and are not in this repository, so a
+# patch to one of them lives in patches/ and the build applies it. When the
+# marker line is already in the file, the patch is in and nothing happens.
+apply_patch()
+{
+    local dir="$1"     # the clone the patch is written against
+    local patch="$2"
+    local file="$3"    # the one file the patch changes
+    local marker="$4"  # a line that only the patched file has
+
+    if [ ! -f "$file" ]; then
+        echo "build.sh: $file is missing, cannot patch it"
+        return 1
+    fi
+    if grep -qF "$marker" "$file"; then
+        return 0
+    fi
+
+    echo "build.sh: applying $(basename "$patch")"
+    patch -p1 --batch -d "$dir" < "$patch"
+}
+
+apply_patch library/borealis patches/borealis-recycler-row-scroll.patch \
+    library/borealis/library/lib/views/recycler.cpp \
+    'if (targetIndex >= 0 && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))'
+
 podman run --rm --userns=keep-id -v "$PWD:/work" -w /work "$IMG" bash -lc '
     # main.cpp prints the build time in the log at start; rebuild it every time
     # so that stamp always names this build.

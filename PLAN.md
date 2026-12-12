@@ -568,7 +568,9 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 
 A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.
 
-`switch/library/borealis/library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus`: every up and down move now calls `selectRowAt()` for the target row, whether it was loaded or not, so that row always sits at the top of the window. `borealis/` is in `.gitignore` and is a local clone, so this change is not in a commit: if the folder is cloned again, apply it again. The old block was:
+`switch/library/borealis/library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus`: every up and down move now calls `selectRowAt()` for the target row, whether it was loaded or not, so that row always sits at the top of the window.
+
+`borealis/` is in `.gitignore`, so the change lives in this repository as `switch/patches/borealis-recycler-row-scroll.patch`. `switch/build.sh` applies it before the build: it looks for the marker line in the file and skips the patch when it is there, so a fresh clone and a patched clone both build. The old block was:
 
 ```cpp
     long targetIndex = currentIndex + offset;
