@@ -12,6 +12,7 @@
 #include "core/bech32.hpp"
 #include "core/home_sections.hpp"
 #include "core/log.hpp"
+#include "core/notice.hpp"
 #include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 #include "nostr/defaults.hpp"
@@ -234,6 +235,8 @@ LibraryActivity::~LibraryActivity()
         state_->homeGrid = nullptr;
         state_->homeSource = nullptr;
         state_->hints = nullptr;
+        state_->noticeBox = nullptr;
+        state_->noticeLabel = nullptr;
     }
     // Let the worker finish before the app shuts the sockets down. A thread
     // still inside a TLS read at that point crashes the app.
@@ -408,6 +411,27 @@ void LibraryActivity::createHomeView(brls::Box* root)
     home->addView(hints);
     state_->hints = hints;
 
+    // What failed floats in the lower right, over the covers: no room of its
+    // own and no focus. It is the only way a failed save or refresh can be seen
+    // on the console, because the log is not on the screen. A save that failed
+    // and then worked takes the box away again by itself.
+    auto* noticeBox = new brls::Box(brls::Axis::ROW);
+    noticeBox->setPositionType(brls::PositionType::ABSOLUTE);
+    noticeBox->setPositionRight(12.0f);
+    noticeBox->setPositionBottom(12.0f);
+    noticeBox->setPadding(6.0f, 10.0f, 6.0f, 10.0f);
+    noticeBox->setCornerRadius(8.0f);
+    noticeBox->setBackgroundColor(nvgRGBA(132, 28, 28, 220));
+    noticeBox->setVisibility(brls::Visibility::GONE);
+
+    auto* noticeLabel = new brls::Label();
+    noticeLabel->setFontSize(15.0f);
+    noticeLabel->setTextColor(nvgRGBA(255, 224, 218, 255));
+    noticeBox->addView(noticeLabel);
+    home->addView(noticeBox);
+    state_->noticeBox = noticeBox;
+    state_->noticeLabel = noticeLabel;
+
     root->addView(home);
     state_->homeView = home;
 }
@@ -470,6 +494,18 @@ void LibraryActivity::tickHints(const std::shared_ptr<LoadState>& state)
 {
     if (state == nullptr || state->cancelled || state->hints == nullptr)
         return;
+
+    // The failure words are read every tick, so a save or a download that failed
+    // a moment ago is on the screen by the next frame, and it leaves when that
+    // work works again.
+    const std::string noticeText = notice::text();
+    if (state->noticeLabel != nullptr && noticeText != state->noticeShown) {
+        state->noticeShown = noticeText;
+        if (state->noticeBox != nullptr)
+            state->noticeBox->setVisibility(
+                noticeText.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+                state->noticeLabel->setText(noticeText);
+    }
 
     const double nowMs = brls::getCPUTimeUsec() / 1000.0;
     const double deltaMs = state->hintsLastTickMs > 0.0 ? nowMs - state->hintsLastTickMs : 0.0;
@@ -791,9 +827,19 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
         librarycache::describeAge(state->cached.savedAt, now).c_str(), static_cast<long long>(since));
 
     MA_STEP("worker: library fetch");
-    const nostr::Library fetched = service.fetchLibrary(pubkeys, since, options);
-    MA_LOG("library: %zu notes from the network, %zu profiles, %zu curators", fetched.movies.size(),
-        fetched.profiles.size(), pubkeys.size());
+    int relaysAnswered = 0;
+    const nostr::Library fetched = service.fetchLibrary(pubkeys, since, options, &relaysAnswered);
+    MA_LOG("library: %zu notes from the network, %d relays answered, %zu profiles, %zu curators",
+        fetched.movies.size(), relaysAnswered, fetched.profiles.size(), pubkeys.size());
+
+    // A refresh that no relay answered is not the same as one that found no new
+    // notes: the shelves then come from the card only, and the viewer must know.
+    if (relaysAnswered == 0) {
+        notice::fail(notice::Kind::Refresh, "The relays did not answer. The card library is shown.");
+    } else {
+        notice::ok(notice::Kind::Refresh);
+        notice::ok(notice::Kind::Cover);  // the covers get a new try from here
+    }
     if (state->cancelled)
         return;
 

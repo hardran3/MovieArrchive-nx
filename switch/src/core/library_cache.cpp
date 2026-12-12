@@ -2,6 +2,7 @@
 
 #include <json.hpp>
 
+#include "core/notice.hpp"
 #include "core/safe_write.hpp"
 
 #include <algorithm>
@@ -185,7 +186,12 @@ bool save(const std::string& path, const Snapshot& snapshot)
     // The same write that state.json uses: the old file goes first, and a
     // refused rename falls back to a plain write. A file that is there keeps
     // the file if the new one cannot be put in its place.
-    return safewrite::writeText(path, j.dump(), nullptr);
+    if (!safewrite::writeText(path, j.dump(), nullptr)) {
+        notice::fail(notice::Kind::Library, "The library did not save to the card.");
+        return false;
+    }
+    notice::ok(notice::Kind::Library);
+    return true;
 }
 
 void merge(const Snapshot& older, Snapshot& newer)

@@ -2,6 +2,7 @@
 
 #include <json.hpp>
 
+#include "core/notice.hpp"
 #include "core/safe_write.hpp"
 
 #include <algorithm>
@@ -199,7 +200,15 @@ bool flush()
 {
     Store& store = sharedStore();
     prune(store);
-    return save(defaultPath(), store);
+
+    const bool saved = save(defaultPath(), store);
+    // A lost place must not go unseen: the screen keeps a word about it until a
+    // save works again, and the log keeps the reason.
+    if (saved)
+        notice::ok(notice::Kind::Save);
+    else
+        notice::fail(notice::Kind::Save, "Places did not save.");
+    return saved;
 }
 
 void prune(Store& store)

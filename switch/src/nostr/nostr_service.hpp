@@ -31,12 +31,14 @@ struct Library {
 class NostrService {
 public:
     // Reads kind 1 and kind 0 notes for these curator pubkeys (hex, not npub).
+    // `relaysAnswered` counts the relays that connected, so a caller can tell a
+    // refresh that reached nobody from one that found no new notes.
     Library fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since = 0,
-        const FetchOptions& options = FetchOptions());
+        const FetchOptions& options = FetchOptions(), int* relaysAnswered = nullptr);
 
     // Any kinds for these authors, paged with until/since and de-duplicated by id.
     std::vector<NostrEvent> fetchNotes(const std::vector<std::string>& authors, const std::vector<int>& kinds,
-        int64_t since, const FetchOptions& options);
+        int64_t since, const FetchOptions& options, int* relaysAnswered = nullptr);
 
     // One REQ per relay for this filter, de-duplicated by id. No paging.
     std::vector<NostrEvent> fetchByFilter(const Filter& filter, const FetchOptions& options);

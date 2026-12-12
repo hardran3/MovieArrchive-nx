@@ -57,6 +57,11 @@ private:
         brls::Box* homeView = nullptr;
         brls::RecyclerFrame* homeGrid = nullptr;
         HomeDataSource* homeSource = nullptr;
+        // What failed, floating in the lower right of Home, and the words that
+        // are on it now.
+        brls::Box* noticeBox = nullptr;
+        brls::Label* noticeLabel = nullptr;
+        std::string noticeShown;
         // The floating hints of Home and their fade.
         brls::Box* hints = nullptr;
         float hintsAlpha = 1.0f;

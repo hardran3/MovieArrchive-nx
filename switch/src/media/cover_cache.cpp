@@ -9,6 +9,7 @@
 
 #include "core/library_model.hpp"
 #include "core/log.hpp"
+#include "core/notice.hpp"
 #include "core/safe_write.hpp"
 #include "media/cover_texture.hpp"
 #include <exception>
@@ -222,6 +223,12 @@ void CoverCache::workerLoop()
         }
 
         MA_LOG("cover: done ok=%d", ok ? 1 : 0);
+
+        // A cover that did not download stays on the Home screen, so a broken
+        // address is not a secret. The next refresh that reaches the relays
+        // takes the word back off.
+        if (!ok)
+            notice::fail(notice::Kind::Cover, "A cover did not download.");
 
         const std::string result = ok ? path : std::string();
         for (auto& callback : callbacks) {

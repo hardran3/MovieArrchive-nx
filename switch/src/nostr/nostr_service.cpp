@@ -126,7 +126,7 @@ std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vec
 }
 
 std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>& authors,
-    const std::vector<int>& kinds, int64_t since, const FetchOptions& options)
+    const std::vector<int>& kinds, int64_t since, const FetchOptions& options, int* relaysAnswered)
 {
     std::vector<NostrEvent> collected;
     std::set<std::string> seenIds;
@@ -142,6 +142,8 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             continue;
         }
         logLine(options, relayUrl + ": connected");
+        if (relaysAnswered != nullptr)
+            (*relaysAnswered)++;
 
         int64_t until = 0;
         int page = 0;
@@ -226,7 +228,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
 }
 
 Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since,
-    const FetchOptions& options)
+    const FetchOptions& options, int* relaysAnswered)
 {
     Library library;
     if (curatorPubkeys.empty()) {
@@ -234,7 +236,7 @@ Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkey
         return library;
     }
 
-    const std::vector<NostrEvent> events = fetchNotes(curatorPubkeys, {1, 0}, since, options);
+    const std::vector<NostrEvent> events = fetchNotes(curatorPubkeys, {1, 0}, since, options, relaysAnswered);
 
     for (const auto& event : events) {
         if (event.kind == 0) {
