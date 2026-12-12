@@ -45,6 +45,39 @@ const char* kLockedResponse = R"({
   "playabilityStatus": {"status": "LOGIN_REQUIRED", "reason": "Sign in to confirm your age"}
 })";
 
+// Progressive files up to 2160p: the target height must still win.
+const char* kBigProgressiveResponse = R"({
+  "playabilityStatus": {"status": "OK"},
+  "streamingData": {
+    "formats": [
+      {"itag": 313, "url": "https://rr1.googlevideo.com/videoplayback?itag313",
+       "mimeType": "video/mp4; codecs=\"avc1.640033, mp4a.40.2\"", "height": 2160,
+       "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioChannels": 2},
+      {"itag": 136, "url": "https://rr1.googlevideo.com/videoplayback?itag136",
+       "mimeType": "video/mp4; codecs=\"avc1.64001F, mp4a.40.2\"", "height": 720,
+       "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioChannels": 2},
+      {"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag18",
+       "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"", "height": 360,
+       "audioQuality": "AUDIO_QUALITY_LOW", "audioChannels": 2}
+    ]
+  }
+})";
+
+// Nothing under the target: the smallest file above it is the fallback.
+const char* kHugeProgressiveResponse = R"({
+  "playabilityStatus": {"status": "OK"},
+  "streamingData": {
+    "formats": [
+      {"itag": 315, "url": "https://rr1.googlevideo.com/videoplayback?itag315",
+       "mimeType": "video/mp4; codecs=\"avc1.640033, mp4a.40.2\"", "height": 2160,
+       "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioChannels": 2},
+      {"itag": 314, "url": "https://rr1.googlevideo.com/videoplayback?itag314",
+       "mimeType": "video/mp4; codecs=\"avc1.640032, mp4a.40.2\"", "height": 1440,
+       "audioQuality": "AUDIO_QUALITY_MEDIUM", "audioChannels": 2}
+    ]
+  }
+})";
+
 // The usual answer today: the picture and the sound in separate files.
 const char* kSplitResponse = R"({
   "playabilityStatus": {"status": "OK"},
@@ -114,6 +147,17 @@ void testPlayerResponse()
         "the best AAC sound is picked", split.audioUrl);
     check(split.quality == "720p", "split quality is read", split.quality);
     check(split.error.empty(), "split has no error", split.error);
+
+    // A 2160p progressive file must not win over the target height.
+    const youtube::Stream clamped = youtube::parsePlayerResponse(kBigProgressiveResponse, 720);
+    check(clamped.url == "https://rr1.googlevideo.com/videoplayback?itag136",
+        "progressive is kept under the target height", clamped.url);
+    check(clamped.quality == "720p", "clamped quality is read", clamped.quality);
+
+    // Everything is above the target: take the smallest, as the adaptive path does.
+    const youtube::Stream over = youtube::parsePlayerResponse(kHugeProgressiveResponse, 720);
+    check(over.url == "https://rr1.googlevideo.com/videoplayback?itag314",
+        "smallest progressive above the target", over.url);
 
     // In the dock the target is 1080, so it takes the bigger picture.
     const youtube::Stream docked = youtube::parsePlayerResponse(kSplitResponse, 1080);

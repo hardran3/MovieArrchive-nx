@@ -109,14 +109,26 @@ Stream parsePlayerResponse(const std::string& body, int targetHeight)
     }
 
     // One file with picture and sound is simpler and seeks better, so it wins.
+    // The same height limit as the adaptive path applies here: a 2160p file is
+    // far too big for this console to decode.
     Json bestProgressive;
+    Json progressiveAbove;
     for (const auto& format : formatsOf(streaming, "formats")) {
         if (!format.is_object() || !isProgressiveMp4(format))
             continue;
-        if (bestProgressive.is_null()
-            || intAt(format, "height") > intAt(bestProgressive, "height"))
-            bestProgressive = format;
+        const int height = intAt(format, "height");
+        if (height <= targetHeight) {
+            if (bestProgressive.is_null() || height > intAt(bestProgressive, "height"))
+                bestProgressive = format;
+        } else if (progressiveAbove.is_null()
+            || height < intAt(progressiveAbove, "height")) {
+            progressiveAbove = format;
+        }
     }
+    // Nothing under the limit: take the smallest that is above it.
+    if (bestProgressive.is_null())
+        bestProgressive = progressiveAbove;
+
     if (!bestProgressive.is_null()) {
         stream.url = stringAt(bestProgressive, "url");
         const int height = intAt(bestProgressive, "height");
