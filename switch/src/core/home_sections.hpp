@@ -32,18 +32,18 @@ constexpr int kGenreShelves = 6;
 // A genre needs this many films before it gets a shelf.
 constexpr int kMinGenreMovies = 10;
 
-// A film under this many seconds is not worth a Continue cover.
-constexpr double kContinueMinSeconds = 30.0;
-
 // The random picks change every six hours: 00, 06, 12 and 18.
 constexpr int64_t kBucketSeconds = 21600;
 
 // The bucket of a unix time. Negative times count as the first bucket.
 int64_t bucketFor(int64_t unixSeconds);
 
-// The shelves for the home screen, in this order: Favorites, Continue watching,
+// The shelves for the home screen, in this order: Continue watching, Favorites,
 // Newest, Top rated, then up to 6 genre shelves. A shelf with no films is left
 // out, so the list is empty when the library is empty.
+//
+// Continue comes first and it needs no minimum: getting back to the film you
+// stopped is the first thing the screen is for.
 //
 // The same movies, the same watch store and the same bucket always give the
 // same shelves. Only the Continue shelf follows the watch store, so a refresh

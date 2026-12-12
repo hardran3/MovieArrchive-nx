@@ -512,11 +512,11 @@ The app starts on a **Home** screen of one-row shelves. It has no header. The cu
 
 ### The shelves, top to bottom
 
-0. **Favorites** — the starred films, the newest star first, 10 covers. It is the first shelf, because a star is the viewer's own choice. A star whose note has left the library is skipped, and with no star the shelf is not there.
-1. **Continue watching** — films with a saved place of 30 s or more that are not seen, newest place first. 10 covers.
-2. **Newest** — the 10 newest notes by `createdAt`, newest first.
-3. **Top rated** — only films with more than 0 likes or more than 0 zaps take part. The top 25% of the films with likes, joined with the top 25% of the films with zaps, without doubles, shuffled, 10 covers. The row is not topped up and it is not filled from below: a small join gives a short row, and a film with no like and no zap never shows.
-4. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
+1. **Continue watching** — always the first shelf, above Favorites. Every film that is not seen and has a saved place of 1 s or more, newest place first, 10 covers. There is no minimum: the point of the shelf is to take the viewer back to the film they stopped, even if it is one film, and even if it stopped early.
+2. **Favorites** — the starred films, the newest star first, 10 covers. A star whose note has left the library is skipped, and with no star the shelf is not there.
+3. **Newest** — the 10 newest notes by `createdAt`, newest first.
+4. **Top rated** — only films with more than 0 likes or more than 0 zaps take part. The top 25% of the films with likes, joined with the top 25% of the films with zaps, without doubles, shuffled, 10 covers. The row is not topped up and it is not filled from below: a small join gives a short row, and a film with no like and no zap never shows.
+5. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
 
 A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress and nothing is starred. Ten shelves at most. Three shelves show at once; the rest is a scroll.
 
@@ -562,7 +562,7 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one. Done. Likes and zaps often point at the same films, so the top quarter can be a small set; the row is then topped up with the next best, so it is never short.
 2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers. Done: `MovieTile(true)` is the compact tile and `ui/home_grid.{hpp,cpp}` holds `HomeShelfCell` and `HomeDataSource`, on a `RecyclerFrame` with 10 tiles a shelf. A shelf is 232 points (28 title + 174 cover + 20 title line + 10 air), so three fit on 720. Left and right stay inside a shelf; up and down go to the next shelf. The screens are wired in milestone 3, so this is not on the device yet.
 3. Home first, All Movies behind it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home. Done, with one change: Home and All Movies are the two modes of `LibraryActivity` and not two activities, because one mode switch keeps the loaded library. A second activity would fetch the 500 notes again on every `X`. `showMode()` swaps the two views, moves the status text and the focus, and the worker is started once. The dev mode name in the log is `activity: home shelves` or `activity: all movies`.
-4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade. The shelves read the watch store and the bucket is read on every refresh, so that part is done; the hints now fade: the box reads the buttons itself, fades out 200 ms after 5 s without a press, and comes back on any press or on a return from All Movies. A tap on the faded box only brings it back, so a stray touch never changes the screen.
+4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade. The shelves read the watch store and the bucket is read on every refresh. The hints fade on their own 40 ms timer, not on a draw: a view with no alpha is not drawn, so the first version, which read the pad in its draw, could never come back. The timer reads the buttons and the sticks, so any input brings the box back, mapped or not, and a return from All Movies shows it for another 5 s. A tap on the faded box only brings it back.
 5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
 
 ### Focus and the shelf title (2026-12-12, second round)

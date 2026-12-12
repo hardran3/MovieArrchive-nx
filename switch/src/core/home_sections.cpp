@@ -79,7 +79,9 @@ std::vector<const Movie*> continueList(const std::vector<Movie>& movies,
 
     std::vector<const watchstate::Entry*> entries;
     for (const auto& entry : store.entries) {
-        if (entry.watched || entry.position < kContinueMinSeconds)
+        // The player only writes a place of 1 s or more, so any saved place of a
+        // film that is not seen belongs here: no minimum.
+        if (entry.watched || entry.position <= 0.0)
             continue;
         // The film can be gone from the library: the record stays, the cover
         // has nothing to show.
@@ -270,24 +272,24 @@ std::vector<Shelf> build(const std::vector<Movie>& movies, const watchstate::Sto
 
     const std::vector<const Movie*> unique = uniqueByKey(movies);
 
-    // The star shelf comes first: a favorite is the viewer's own choice, so it
-    // is the first thing on the screen.
-    std::vector<const Movie*> starred = favoriteList(unique, store);
-    if (!starred.empty()) {
-        Shelf shelf;
-        shelf.kind = ShelfKind::Favorites;
-        shelf.title = "Favorites";
-        shelf.movies = std::move(starred);
-        shelves.push_back(std::move(shelf));
-    }
-
-    // The Continue shelf reads the watch store, so it changes as you watch.
+    // Continue first, always: the screen is there to take the viewer back to
+    // the film they stopped, even if that is one film.
     std::vector<const Movie*> resume = continueList(movies, store);
     if (!resume.empty()) {
         Shelf shelf;
         shelf.kind = ShelfKind::Continue;
         shelf.title = "Continue watching";
         shelf.movies = std::move(resume);
+        shelves.push_back(std::move(shelf));
+    }
+
+    // Then the stars: a favorite is the viewer's own choice.
+    std::vector<const Movie*> starred = favoriteList(unique, store);
+    if (!starred.empty()) {
+        Shelf shelf;
+        shelf.kind = ShelfKind::Favorites;
+        shelf.title = "Favorites";
+        shelf.movies = std::move(starred);
         shelves.push_back(std::move(shelf));
     }
 

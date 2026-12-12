@@ -175,16 +175,19 @@ int main()
         watchstate::Store store;
         store.entries.push_back(makeEntry("https://example.test/c0.mp4", 100.0, 500));
         store.entries.push_back(makeEntry("https://example.test/c1.mp4", 40.0, 900));
-        store.entries.push_back(makeEntry("https://example.test/c2.mp4", 20.0, 700));  // too short
+        // A place of 16 s counts: there is no minimum, because the whole point
+        // of the shelf is to get back to the film.
+        store.entries.push_back(makeEntry("https://example.test/c2.mp4", 16.0, 600));
         store.entries.push_back(makeEntry("https://example.test/c3.mp4", 300.0, 800, true));  // seen
         store.entries.push_back(makeEntry("https://example.test/gone.mp4", 300.0, 900));  // left
         store.entries.push_back(makeEntry("https://example.test/c4.mp4", 5000.0, 700));
+        store.entries.push_back(makeEntry("https://example.test/c5.mp4", 0.0, 950));  // no place
 
         const std::vector<home::Shelf> picked = home::build(library, store, 100);
         assert(picked[0].kind == home::ShelfKind::Continue);
         assert(picked[0].title == "Continue watching");
-        assert(idsOf(picked[0]) == (std::vector<std::string> {"c1", "c4", "c0"}));
-        std::printf("home: Continue is the newest place first, and skips seen and short\n");
+        assert(idsOf(picked[0]) == (std::vector<std::string> {"c1", "c4", "c2", "c0"}));
+        std::printf("home: Continue is the newest place first, and skips seen and empty\n");
 
         // The cap holds when more films are in progress.
         watchstate::Store many;
@@ -219,13 +222,15 @@ int main()
         gone.favorite = true;
         store.entries.push_back(gone);
 
+        // Continue is always first; Favorites sits right after it.
         const std::vector<home::Shelf> picked = home::build(library, store, 100);
-        assert(picked[0].kind == home::ShelfKind::Favorites);
-        assert(picked[0].title == "Favorites");
-        assert(picked[0].movies.front()->id == "f13");
-        assert(picked[0].movies.size() == 8);
-        assert(!shelfHas(picked[0], "f1"));  // not starred
-        std::printf("home: Favorites comes first, with the newest star first\n");
+        assert(picked[0].kind == home::ShelfKind::Continue);
+        assert(picked[1].kind == home::ShelfKind::Favorites);
+        assert(picked[1].title == "Favorites");
+        assert(picked[1].movies.front()->id == "f13");
+        assert(picked[1].movies.size() == 8);
+        assert(!shelfHas(picked[1], "f1"));  // not starred
+        std::printf("home: Favorites follows Continue, with the newest star first\n");
 
         // 10 covers at most.
         watchstate::Store manyStars;
@@ -236,9 +241,10 @@ int main()
             manyStars.entries.push_back(entry);
         }
         const std::vector<home::Shelf> capped = home::build(library, manyStars, 100);
-        assert(capped[0].kind == home::ShelfKind::Favorites);
-        assert(static_cast<int>(capped[0].movies.size()) == home::kShelfSize);
-        assert(capped[0].movies.front()->id == "f13");
+        const home::Shelf* cappedStars = findShelf(capped, home::ShelfKind::Favorites);
+        assert(cappedStars != nullptr);
+        assert(static_cast<int>(cappedStars->movies.size()) == home::kShelfSize);
+        assert(cappedStars->movies.front()->id == "f13");
 
         // No stars, no shelf.
         const std::vector<home::Shelf> plain = home::build(library, {}, 100);

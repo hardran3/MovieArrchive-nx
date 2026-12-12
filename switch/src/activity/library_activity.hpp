@@ -57,8 +57,11 @@ private:
         brls::Box* homeView = nullptr;
         brls::RecyclerFrame* homeGrid = nullptr;
         HomeDataSource* homeSource = nullptr;
-        // Brings the Home hints back for 5 s, for a return from All Movies.
-        std::function<void()> showHints;
+        // The floating hints of Home and their fade.
+        brls::Box* hints = nullptr;
+        float hintsAlpha = 1.0f;
+        double hintsLastPressMs = 0.0;
+        double hintsLastTickMs = 0.0;
     };
 
     void createHeader(brls::Box* root);
@@ -80,6 +83,11 @@ private:
     // scrolling frame makes its cells in its first layout, one frame after the
     // data arrives, and a focus on cells that do not exist yet goes nowhere.
     static void focusFirstCover(const std::shared_ptr<LoadState>& state, int attempt);
+    // The hint box fades on its own clock, not on a draw: a view with no alpha
+    // is not drawn, so a draw could never bring it back.
+    static void startHintTicker(const std::shared_ptr<LoadState>& state);
+    static void tickHints(const std::shared_ptr<LoadState>& state);
+    static void pokeHints(const std::shared_ptr<LoadState>& state);
 
     std::shared_ptr<LoadState> state_;
     std::thread worker_;
