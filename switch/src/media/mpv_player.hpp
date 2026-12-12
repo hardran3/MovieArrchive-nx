@@ -55,7 +55,12 @@ public:
     void seekTo(double seconds);
 
     bool paused();
+    // True from the moment the file plays to its end. It stays true, so the
+    // screen can save the place after mpv has dropped the file.
     bool ended();
+    // The length mpv last gave for this file. It keeps its value after the
+    // end, when mpv no longer knows the file.
+    double lastDuration() const { return lastDuration_; }
     double position();
     double duration();
 
@@ -113,6 +118,9 @@ private:
     bool drewOnce_ = false;
     int renderedFrames_ = 0;
     bool loaded_ = false;
+    // Set when the file plays to its end. Reset by the next start or stop.
+    bool ended_ = false;
+    mutable double lastDuration_ = 0.0;
 };
 
 }  // namespace moviearchive

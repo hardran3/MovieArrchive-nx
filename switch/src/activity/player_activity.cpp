@@ -15,7 +15,8 @@
 namespace moviearchive {
 namespace {
 
-// The place is written every this many ms of play, and once on close.
+// The place is written every this many ms of play, once when the film ends and
+// once on close.
 constexpr double kSaveIntervalMs = 20000.0;
 // Past this part of the film it counts as seen.
 constexpr double kWatchedMarkFraction = 0.9;
@@ -116,6 +117,7 @@ struct PlayerActivity::State {
     double startSeconds = 0.0;
     std::string key;  // record in state.json
     double lastSaveMs = 0.0;
+    bool savedAtEnd = false;  // the end of the film is written once
     MpvPlayer player;
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>>(true);
 };
@@ -226,13 +228,23 @@ void PlayerActivity::saveProgress(bool force)
     if (!player.loaded())
         return;
 
-    const double position = player.position();
-    const double duration = player.duration();
+    // The end of the film is checked first: it counts as seen even when it ends
+    // below the 90% mark. The last save can also be 20 s behind, so the place
+    // to save is the length of the film, not the last place mpv gave.
+    const bool ended = player.ended();
+    if (ended && state_->savedAtEnd)
+        return;
+
+    double duration = player.duration();
+    if (duration <= 0.0 && ended)
+        duration = player.lastDuration();
+
+    const double position = ended && duration > 0.0 ? duration : player.position();
     if (position < 1.0)
         return;
 
     const double now = linkcheck::nowMs();
-    if (!force && now < state_->lastSaveMs + kSaveIntervalMs)
+    if (!force && !ended && now < state_->lastSaveMs + kSaveIntervalMs)
         return;
     state_->lastSaveMs = now;
 
@@ -241,11 +253,12 @@ void PlayerActivity::saveProgress(bool force)
         store, state_->key, watchstate::nowSeconds());
     entry.duration = duration;
 
-    if (duration > 0.0 && position >= duration * kWatchedMarkFraction) {
+    if (ended || (duration > 0.0 && position >= duration * kWatchedMarkFraction)) {
         entry.watched = true;
         entry.position = 0.0;
-        MA_LOG("watch: '%s' is seen (%.0f of %.0f s)", state_->movie.title.c_str(), position,
-            duration);
+        state_->savedAtEnd = ended;
+        MA_LOG("watch: '%s' is seen (%s, %.0f of %.0f s)", state_->movie.title.c_str(),
+            ended ? "the film ended" : "past 90%", position, duration);
     } else {
         entry.position = position;
         MA_LOG("watch: '%s' at %.0f of %.0f s%s", state_->movie.title.c_str(), position, duration,

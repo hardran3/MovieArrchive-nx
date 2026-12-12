@@ -242,6 +242,8 @@ void MpvPlayer::stop()
     videoWidth_ = 0;
     videoHeight_ = 0;
     loaded_ = false;
+    ended_ = false;
+    lastDuration_ = 0.0;
     firstFrameLogged_ = false;
     pendingAudioUrl_.clear();
     audioAdded_ = false;
@@ -377,6 +379,14 @@ void MpvPlayer::pollEvents()
             const int reason = end != nullptr ? static_cast<int>(end->reason) : -1;
             const int error = end != nullptr ? end->error : 0;
             MA_LOG("mpv: end of file (reason %d, error %d)", reason, error);
+            if (reason == MPV_END_FILE_REASON_EOF) {
+                // The film ran to its end. The screen saves the place at once,
+                // and that place is the length of the film.
+                ended_ = true;
+                if (lastDuration_ <= 0.0)
+                    lastDuration_ = duration();
+                MA_LOG("mpv: film ran to its end (%.1f s)", lastDuration_);
+            }
             if (reason == MPV_END_FILE_REASON_ERROR) {
                 loaded_ = false;
                 error_ = std::string("Cannot open the video: ") + mpv_error_string(error);
@@ -435,6 +445,10 @@ bool MpvPlayer::paused()
 
 bool MpvPlayer::ended()
 {
+    // mpv drops the file after it ends, and then forgets eof-reached. The latch
+    // from the end-of-file event keeps the answer true after that.
+    if (ended_)
+        return true;
     if (mpv_ == nullptr)
         return false;
     int ended = 0;
@@ -444,7 +458,15 @@ bool MpvPlayer::ended()
 
 double MpvPlayer::position() { return mpv_ == nullptr ? 0.0 : getDoubleProperty(mpv_, "time-pos"); }
 
-double MpvPlayer::duration() { return mpv_ == nullptr ? 0.0 : getDoubleProperty(mpv_, "duration"); }
+double MpvPlayer::duration()
+{
+    if (mpv_ == nullptr)
+        return 0.0;
+    const double value = getDoubleProperty(mpv_, "duration");
+    if (value > 0.0)
+        lastDuration_ = value;
+    return value;
+}
 
 std::string MpvPlayer::hwdec()
 {
