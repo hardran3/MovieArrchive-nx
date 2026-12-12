@@ -22,9 +22,15 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
+    -o build/watch_state_test watch_state_test.cpp \
+    ../src/core/watch_state.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
     -o build/youtube_test youtube_test.cpp \
     ../src/youtube/player_response.cpp
 
 ./build/parser_test
 ./build/library_cache_test
+./build/watch_state_test
 ./build/youtube_test

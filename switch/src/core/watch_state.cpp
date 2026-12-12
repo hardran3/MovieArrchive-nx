@@ -1,0 +1,218 @@
+#include "core/watch_state.hpp"
+
+#include <json.hpp>
+
+#include <algorithm>
+#include <cstdio>
+#include <sys/stat.h>
+
+namespace moviearchive::watchstate {
+namespace {
+
+using Json = nlohmann::json;
+
+constexpr int kFormatVersion = 1;
+
+void makeParentDirectories(const std::string& path)
+{
+    const size_t lastSlash = path.rfind('/');
+    if (lastSlash == std::string::npos || lastSlash == 0)
+        return;
+
+    size_t start = 0;
+    while (start <= lastSlash) {
+        const size_t slash = path.find('/', start);
+        if (slash == std::string::npos || slash > lastSlash)
+            break;
+
+        const std::string current = path.substr(0, slash);
+        if (!current.empty() && current.back() != ':')
+            mkdir(current.c_str(), 0777);
+        start = slash + 1;
+    }
+}
+
+std::string stringField(const Json& j, const char* name)
+{
+    const auto it = j.find(name);
+    if (it == j.end() || !it->is_string())
+        return {};
+    return it->get<std::string>();
+}
+
+double numberField(const Json& j, const char* name)
+{
+    const auto it = j.find(name);
+    if (it == j.end() || !it->is_number())
+        return 0.0;
+    return it->get<double>();
+}
+
+bool boolField(const Json& j, const char* name)
+{
+    const auto it = j.find(name);
+    if (it == j.end() || !it->is_boolean())
+        return false;
+    return it->get<bool>();
+}
+
+Entry entryFromJson(const Json& j)
+{
+    Entry entry;
+    entry.key = stringField(j, "key");
+    entry.position = numberField(j, "position");
+    entry.duration = numberField(j, "duration");
+    entry.watched = boolField(j, "watched");
+    entry.favorite = boolField(j, "favorite");
+
+    const auto updated = j.find("updated");
+    if (updated != j.end() && updated->is_number_integer())
+        entry.updatedAt = updated->get<int64_t>();
+
+    // A broken record must not put the player at a negative or silly place.
+    if (entry.position < 0.0)
+        entry.position = 0.0;
+    if (entry.duration < 0.0)
+        entry.duration = 0.0;
+    return entry;
+}
+
+}  // namespace
+
+const char* defaultPath() { return "sdmc:/switch/MovieArchive/state.json"; }
+
+std::string keyFor(const Movie& movie)
+{
+    if (!movie.youtubeId.empty())
+        return movie.youtubeId;
+    if (!movie.videoUrl.empty())
+        return movie.videoUrl;
+    return movie.id;
+}
+
+bool load(const std::string& path, Store& out)
+{
+    out = Store();
+
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (file == nullptr)
+        return false;
+
+    std::string text;
+    char buffer[8192];
+    size_t read = 0;
+    while ((read = std::fread(buffer, 1, sizeof(buffer), file)) > 0)
+        text.append(buffer, read);
+    std::fclose(file);
+
+    if (text.empty())
+        return false;
+
+    const Json j = Json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object())
+        return false;
+    if (j.value("v", 0) != kFormatVersion)
+        return false;
+
+    const auto entries = j.find("entries");
+    if (entries == j.end() || !entries->is_array())
+        return false;
+
+    for (const auto& item : *entries) {
+        if (!item.is_object())
+            continue;
+        Entry entry = entryFromJson(item);
+        if (entry.key.empty())
+            continue;
+        out.entries.push_back(std::move(entry));
+    }
+    return true;
+}
+
+bool save(const std::string& path, const Store& store)
+{
+    makeParentDirectories(path);
+
+    Json j;
+    j["v"] = kFormatVersion;
+    j["entries"] = Json::array();
+    for (const auto& entry : store.entries) {
+        Json item;
+        item["key"] = entry.key;
+        item["position"] = entry.position;
+        item["duration"] = entry.duration;
+        item["watched"] = entry.watched;
+        item["favorite"] = entry.favorite;
+        item["updated"] = entry.updatedAt;
+        j["entries"].push_back(std::move(item));
+    }
+
+    const std::string temp = path + ".tmp";
+    std::FILE* file = std::fopen(temp.c_str(), "wb");
+    if (file == nullptr)
+        return false;
+
+    const std::string text = j.dump();
+    const size_t written = std::fwrite(text.data(), 1, text.size(), file);
+    std::fclose(file);
+
+    if (written != text.size()) {
+        std::remove(temp.c_str());
+        return false;
+    }
+    if (std::rename(temp.c_str(), path.c_str()) != 0) {
+        std::remove(temp.c_str());
+        return false;
+    }
+    return true;
+}
+
+const Entry* find(const Store& store, const std::string& key)
+{
+    for (const auto& entry : store.entries) {
+        if (entry.key == key)
+            return &entry;
+    }
+    return nullptr;
+}
+
+Entry& findOrAdd(Store& store, const std::string& key, int64_t now)
+{
+    for (auto& entry : store.entries) {
+        if (entry.key == key) {
+            entry.updatedAt = now;
+            return entry;
+        }
+    }
+
+    Entry entry;
+    entry.key = key;
+    entry.updatedAt = now;
+    store.entries.push_back(std::move(entry));
+    return store.entries.back();
+}
+
+double resumePosition(const Store& store, const std::string& key)
+{
+    const Entry* entry = find(store, key);
+    if (entry == nullptr || entry->watched)
+        return 0.0;
+    if (entry->position < kMinResumeSeconds)
+        return 0.0;
+    // A film that is nearly done starts again from the top.
+    if (entry->duration > 0.0 && entry->position > entry->duration * kWatchedFraction)
+        return 0.0;
+    return entry->position;
+}
+
+void prune(Store& store)
+{
+    if (static_cast<int>(store.entries.size()) <= kMaxEntries)
+        return;
+
+    std::sort(store.entries.begin(), store.entries.end(),
+        [](const Entry& a, const Entry& b) { return a.updatedAt > b.updatedAt; });
+    store.entries.resize(static_cast<size_t>(kMaxEntries));
+}
+
+}  // namespace moviearchive::watchstate
