@@ -81,6 +81,22 @@ private:
 
 }  // namespace
 
+namespace {
+
+// The Switch dims the screen and then sleeps during media playback unless the
+// app says that media is playing. The menu keeps the normal power saving; the
+// player turns it off from open to close.
+void keepScreenAwake(bool awake)
+{
+    brls::Platform* platform = brls::Application::getPlatform();
+    if (platform == nullptr)
+        return;
+    platform->disableScreenDimming(awake, "video playback", "MovieArchive");
+    MA_LOG("player: screen dimming %s", awake ? "off" : "on again");
+}
+
+}  // namespace
+
 struct PlayerActivity::State {
     Movie movie;
     MpvPlayer player;
@@ -97,6 +113,7 @@ PlayerActivity::~PlayerActivity()
 {
     state_->alive->store(false);
     state_->player.stop();
+    keepScreenAwake(false);
     MA_LOG("player: closed");
 }
 
@@ -158,6 +175,9 @@ brls::View* PlayerActivity::createContentView()
     // it after mpv has written the frame.
     root->setHideHighlight(true);
     rootView_ = root;
+
+    // The movie is about to run: no dimming, no sleep, until the player closes.
+    keepScreenAwake(true);
 
     MA_LOG("player: opening '%s' %s", movie.title.c_str(), movie.videoUrl.c_str());
     return root;
