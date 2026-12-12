@@ -3,8 +3,10 @@
 #include <json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdio>
 #include <ctime>
+#include <iterator>
 #include <sys/stat.h>
 
 namespace moviearchive::watchstate {
@@ -231,9 +233,30 @@ void prune(Store& store)
     if (static_cast<int>(store.entries.size()) <= kMaxEntries)
         return;
 
-    std::sort(store.entries.begin(), store.entries.end(),
+    // A starred film never falls away: the star is the viewer's choice, and age
+    // does not change it. The cap falls on the records that only hold a place,
+    // so the file stays at about kMaxEntries records.
+    Store kept;
+    std::vector<Entry> rest;
+    for (auto& entry : store.entries) {
+        if (entry.favorite)
+            kept.entries.push_back(std::move(entry));
+        else
+            rest.push_back(std::move(entry));
+    }
+
+    std::sort(rest.begin(), rest.end(),
         [](const Entry& a, const Entry& b) { return a.updatedAt > b.updatedAt; });
-    store.entries.resize(static_cast<size_t>(kMaxEntries));
+
+    // A file with more stars than the cap keeps them all, and no place.
+    const int room = kMaxEntries - static_cast<int>(kept.entries.size());
+    if (room > 0) {
+        const size_t take = std::min(static_cast<size_t>(room), rest.size());
+        kept.entries.insert(kept.entries.end(), std::make_move_iterator(rest.begin()),
+            std::make_move_iterator(rest.begin() + static_cast<std::ptrdiff_t>(take)));
+    }
+
+    store.entries = std::move(kept.entries);
 }
 
 }  // namespace moviearchive::watchstate

@@ -458,7 +458,7 @@ All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switc
 - The checked link can expire. It is used only when it is under 30 s old; else the player resolves again.
 - A note that is reposted with a new link keeps no progress, by design of the key.
 - Writes: at most one small file write per 20 s of playback, and one per close. The video data still never touches the card.
-- `state.json` grows with use. Cap it at the 500 newest records; beyond that is not useful.
+- `state.json` grows with use. Cap it at the 500 newest records; beyond that is not useful. A starred film is never dropped by the cap: the star is the viewer's choice, so the cap falls on the records that only hold a place.
 - The playback clock is not available before the file is loaded. The resume value is read from the store, not from mpv, so this is no problem.
 - The loading view must not hide the video of a movie that opens at once. It is removed on the first frame, and mpv writes that frame under the UI.
 

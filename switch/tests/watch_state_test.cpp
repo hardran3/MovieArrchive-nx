@@ -146,6 +146,34 @@ int main()
     assert(watchstate::find(many, "k" + std::to_string(watchstate::kMaxEntries + 19)) != nullptr);
     std::printf("watch: the cap keeps the %d newest records\n", watchstate::kMaxEntries);
 
+    // An old favorite survives the cap, and the other old records still fall
+    // away, so a star outlives the place it was saved with.
+    watchstate::Store starred;
+    for (int i = 0; i < watchstate::kMaxEntries + 20; i++)
+        watchstate::findOrAdd(starred, "old" + std::to_string(i), i);
+    watchstate::findOrAdd(starred, "old0", 0).favorite = true;
+    watchstate::findOrAdd(starred, "old1", 1).favorite = true;
+    // The newest movie is not a favorite: it keeps its place.
+    watchstate::findOrAdd(starred, "new", 100000);
+    watchstate::prune(starred);
+
+    assert(static_cast<int>(starred.entries.size()) == watchstate::kMaxEntries);
+    assert(watchstate::find(starred, "old0") != nullptr);
+    assert(watchstate::find(starred, "old1") != nullptr);
+    assert(watchstate::find(starred, "old0")->favorite);
+    assert(watchstate::find(starred, "new") != nullptr);
+    // The oldest record that is not a star is gone: the cap still bites.
+    assert(watchstate::find(starred, "old2") == nullptr);
+    std::printf("watch: the cap keeps every starred film\n");
+
+    // More stars than the cap: all of them stay.
+    watchstate::Store allStarred;
+    for (int i = 0; i < watchstate::kMaxEntries + 5; i++)
+        watchstate::findOrAdd(allStarred, "s" + std::to_string(i), i).favorite = true;
+    watchstate::prune(allStarred);
+    assert(static_cast<int>(allStarred.entries.size()) == watchstate::kMaxEntries + 5);
+    std::printf("watch: a file of only stars keeps them all\n");
+
     std::remove(path.c_str());
     std::remove((path + ".tmp").c_str());
     std::printf("all watch state tests passed\n");

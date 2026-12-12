@@ -24,7 +24,8 @@ struct Store {
     std::vector<Entry> entries;
 };
 
-// The file is small and holds only these records. Older ones fall away.
+// The file is small and holds only these records. Older ones fall away, but a
+// starred film stays: favorites are never pruned.
 constexpr int kMaxEntries = 500;
 // Under this a saved place is not worth a resume: the film barely started.
 constexpr double kMinResumeSeconds = 30.0;
@@ -54,7 +55,7 @@ Entry& findOrAdd(Store& store, const std::string& key, int64_t now);
 // is also the case for a watched film.
 double resumePosition(const Store& store, const std::string& key);
 
-// Keeps the newest kMaxEntries records.
+// Keeps every favorite, then the newest records up to kMaxEntries in all.
 void prune(Store& store);
 
 // The one store of the app, read from defaultPath() on first use. A missing or
