@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <ctime>
 #include <sys/stat.h>
-#include <unistd.h>
 
 namespace moviearchive::librarycache {
 namespace {

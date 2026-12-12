@@ -25,16 +25,6 @@ void makeParentDirectories(const std::string& path)
     }
 }
 
-// Puts `from` at `to` even when `to` is there. The console refuses that rename,
-// so the old file goes first; that leaves the new one one rename away.
-bool renameOver(const std::string& from, const std::string& to)
-{
-    if (std::rename(from.c_str(), to.c_str()) == 0)
-        return true;
-    std::remove(to.c_str());
-    return std::rename(from.c_str(), to.c_str()) == 0;
-}
-
 bool writeAll(const std::string& path, const std::string& text, std::string* error)
 {
     std::FILE* file = std::fopen(path.c_str(), "wb");
@@ -58,6 +48,15 @@ bool writeAll(const std::string& path, const std::string& text, std::string* err
 
 }  // namespace
 
+bool replaceWith(const std::string& file, const std::string& path)
+{
+    // A plain rename is one step where the platform allows it.
+    if (std::rename(file.c_str(), path.c_str()) == 0)
+        return true;
+    std::remove(path.c_str());
+    return std::rename(file.c_str(), path.c_str()) == 0;
+}
+
 bool writeText(const std::string& path, const std::string& text, std::string* error)
 {
     if (error != nullptr)
@@ -70,11 +69,11 @@ bool writeText(const std::string& path, const std::string& text, std::string* er
         std::remove(temp.c_str());
         return false;
     }
-
-    if (renameOver(temp, path))
+    if (replaceWith(temp, path))
         return true;
 
-    // Still refused: write the file straight, so the text is not lost.
+    // The rename is refused even with nothing in the way: write the file
+    // straight, so the text is not lost.
     std::remove(temp.c_str());
     return writeAll(path, text, error);
 }

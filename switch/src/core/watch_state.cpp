@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <ctime>
 #include <iterator>
-#include <sys/stat.h>
 
 namespace moviearchive::watchstate {
 namespace {

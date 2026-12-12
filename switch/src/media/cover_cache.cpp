@@ -9,6 +9,7 @@
 
 #include "core/library_model.hpp"
 #include "core/log.hpp"
+#include "core/safe_write.hpp"
 #include "media/cover_texture.hpp"
 #include <exception>
 
@@ -232,37 +233,6 @@ void CoverCache::workerLoop()
 
 namespace {
 
-// Used when the file service refuses the rename: the bytes go straight into the
-// final file, so the cover is not fetched again.
-bool copyIntoPlace(const std::string& from, const std::string& to)
-{
-    std::FILE* source = std::fopen(from.c_str(), "rb");
-    if (source == nullptr)
-        return false;
-    std::FILE* target = std::fopen(to.c_str(), "wb");
-    if (target == nullptr) {
-        std::fclose(source);
-        return false;
-    }
-
-    char buffer[8192];
-    size_t read = 0;
-    bool ok = true;
-    while ((read = std::fread(buffer, 1, sizeof(buffer), source)) > 0) {
-        if (std::fwrite(buffer, 1, read, target) != read) {
-            ok = false;
-            break;
-        }
-    }
-    if (ok && std::fflush(target) != 0)
-        ok = false;
-    std::fclose(source);
-    std::fclose(target);
-    if (!ok)
-        std::remove(to.c_str());
-    return ok;
-}
-
 // One GET, written to a file. The fallback below calls it twice.
 bool downloadToFile(const std::string& url, const std::string& localPath)
 {
@@ -301,15 +271,13 @@ bool downloadToFile(const std::string& url, const std::string& localPath)
         std::remove(tempPath.c_str());
         return false;
     }
-    // The console refuses a rename onto a file that is already there, so the old
-    // cover goes first. A refused rename still gets the bytes into place.
-    std::remove(localPath.c_str());
-    if (std::rename(tempPath.c_str(), localPath.c_str()) != 0 && !copyIntoPlace(tempPath, localPath)) {
+    // A cover is only a cache: when the download cannot take the place of the
+    // old cover, it is thrown away and fetched again on a later start.
+    if (!safewrite::replaceWith(tempPath, localPath)) {
         MA_LOG("cover: cannot save url=%s", target.c_str());
         std::remove(tempPath.c_str());
         return false;
     }
-    std::remove(tempPath.c_str());
     MA_LOG("cover: saved %s", localPath.c_str());
 
     // Make the small copy now, on this worker thread, so the grid never has to

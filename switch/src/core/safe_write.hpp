@@ -4,13 +4,14 @@
 
 namespace moviearchive::safewrite {
 
-// Writes `text` to `path`. The text goes to <path>.tmp first, then takes the
-// place of the file that was there, so the card keeps the old file or the new
-// one and never half of one.
-//
-// The file service of the console refuses a rename onto a file that is already
-// there, so the old file is removed first. If the rename is still refused, the
-// text is written straight to `path`, so the work is not lost.
+// Puts `file` at `path`, over the file that may be there already. The file
+// service of the console refuses that rename, so the old file goes first.
+// `file` is gone after a true; after a false it is still there.
+bool replaceWith(const std::string& file, const std::string& path);
+
+// Writes `text` to `path` through `replaceWith()`, so the card keeps the old
+// file or the new one and never half of one. If the rename is refused even
+// then, the text is written straight to `path`, so the work is not lost.
 //
 // A failure says why in `error` when it is not null.
 bool writeText(const std::string& path, const std::string& text, std::string* error);
