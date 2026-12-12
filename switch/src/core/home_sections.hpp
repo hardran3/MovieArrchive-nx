@@ -11,10 +11,11 @@ namespace moviearchive::home {
 
 // One row of the home screen.
 enum class ShelfKind {
-    Continue,  // films with a saved place
-    Newest,    // by createdAt
-    TopRated,  // a random pick of the best liked and the best zapped films
-    Genre,     // a random pick of one genre
+    Favorites,  // the starred films, newest place first
+    Continue,   // films with a saved place
+    Newest,     // by createdAt
+    TopRated,   // a random pick of the best liked and the best zapped films
+    Genre,      // a random pick of one genre
 };
 
 struct Shelf {
@@ -40,9 +41,9 @@ constexpr int64_t kBucketSeconds = 21600;
 // The bucket of a unix time. Negative times count as the first bucket.
 int64_t bucketFor(int64_t unixSeconds);
 
-// The shelves for the home screen, in this order: Continue watching, Newest,
-// Top rated, then up to 6 genre shelves. A shelf with no films is left out, so
-// the list is empty when the library is empty.
+// The shelves for the home screen, in this order: Favorites, Continue watching,
+// Newest, Top rated, then up to 6 genre shelves. A shelf with no films is left
+// out, so the list is empty when the library is empty.
 //
 // The same movies, the same watch store and the same bucket always give the
 // same shelves. Only the Continue shelf follows the watch store, so a refresh

@@ -198,6 +198,54 @@ int main()
         std::printf("home: Continue stops at 10 covers\n");
     }
 
+    // The Favorites shelf: at the top, the newest star first, and a star whose
+    // film has left the library is skipped.
+    {
+        std::vector<Movie> library;
+        for (int i = 0; i < 14; i++)
+            library.push_back(makeMovie("f" + std::to_string(i), i, 1, 1));
+
+        watchstate::Store store;
+        for (int i = 0; i < 14; i++) {
+            watchstate::Entry entry = makeEntry(
+                "https://example.test/f" + std::to_string(i) + ".mp4", 100.0, 1000 + i);
+            entry.favorite = i % 2 == 0;  // f0, f2, ... f12
+            store.entries.push_back(entry);
+        }
+        // The newest star, and a star whose film is gone from the library.
+        store.entries[13].favorite = true;
+        store.entries[13].updatedAt = 100000;
+        watchstate::Entry gone = makeEntry("https://example.test/gone.mp4", 0.0, 200000);
+        gone.favorite = true;
+        store.entries.push_back(gone);
+
+        const std::vector<home::Shelf> picked = home::build(library, store, 100);
+        assert(picked[0].kind == home::ShelfKind::Favorites);
+        assert(picked[0].title == "Favorites");
+        assert(picked[0].movies.front()->id == "f13");
+        assert(picked[0].movies.size() == 8);
+        assert(!shelfHas(picked[0], "f1"));  // not starred
+        std::printf("home: Favorites comes first, with the newest star first\n");
+
+        // 10 covers at most.
+        watchstate::Store manyStars;
+        for (int i = 0; i < 14; i++) {
+            watchstate::Entry entry = makeEntry(
+                "https://example.test/f" + std::to_string(i) + ".mp4", 100.0, 100 + i);
+            entry.favorite = true;
+            manyStars.entries.push_back(entry);
+        }
+        const std::vector<home::Shelf> capped = home::build(library, manyStars, 100);
+        assert(capped[0].kind == home::ShelfKind::Favorites);
+        assert(static_cast<int>(capped[0].movies.size()) == home::kShelfSize);
+        assert(capped[0].movies.front()->id == "f13");
+
+        // No stars, no shelf.
+        const std::vector<home::Shelf> plain = home::build(library, {}, 100);
+        assert(findShelf(plain, home::ShelfKind::Favorites) == nullptr);
+        std::printf("home: no stars, no Favorites shelf\n");
+    }
+
     // A film with no like and no zap is never in the top rated row, even when
     // that leaves the row nearly empty.
     {

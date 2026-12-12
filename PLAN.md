@@ -512,12 +512,13 @@ The app starts on a **Home** screen of one-row shelves. It has no header. The cu
 
 ### The shelves, top to bottom
 
+0. **Favorites** — the starred films, the newest star first, 10 covers. It is the first shelf, because a star is the viewer's own choice. A star whose note has left the library is skipped, and with no star the shelf is not there.
 1. **Continue watching** — films with a saved place of 30 s or more that are not seen, newest place first. 10 covers.
 2. **Newest** — the 10 newest notes by `createdAt`, newest first.
 3. **Top rated** — only films with more than 0 likes or more than 0 zaps take part. The top 25% of the films with likes, joined with the top 25% of the films with zaps, without doubles, shuffled, 10 covers. The row is not topped up and it is not filled from below: a small join gives a short row, and a film with no like and no zap never shows.
 4. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
 
-A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress. Nine shelves at most. Three shelves show at once; the rest is a scroll.
+A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress and nothing is starred. Ten shelves at most. Three shelves show at once; the rest is a scroll.
 
 ### The screen has no header
 

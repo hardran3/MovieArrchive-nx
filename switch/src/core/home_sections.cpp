@@ -105,6 +105,39 @@ std::vector<const Movie*> continueList(const std::vector<Movie>& movies,
     return result;
 }
 
+// The starred films, the newest place first. A star outlives the film it was
+// given to: if the note has left the library, the record stays and the shelf
+// has nothing to show for it.
+std::vector<const Movie*> favoriteList(const std::vector<const Movie*>& unique,
+    const watchstate::Store& store)
+{
+    std::map<std::string, const Movie*> byKey;
+    for (const auto* movie : unique)
+        byKey.emplace(keyOf(*movie), movie);
+
+    std::vector<const watchstate::Entry*> entries;
+    for (const auto& entry : store.entries) {
+        if (!entry.favorite || byKey.find(entry.key) == byKey.end())
+            continue;
+        entries.push_back(&entry);
+    }
+
+    std::sort(entries.begin(), entries.end(),
+        [](const watchstate::Entry* a, const watchstate::Entry* b) {
+            if (a->updatedAt != b->updatedAt)
+                return a->updatedAt > b->updatedAt;
+            return a->key < b->key;
+        });
+
+    std::vector<const Movie*> result;
+    for (const auto* entry : entries) {
+        if (static_cast<int>(result.size()) >= kShelfSize)
+            break;
+        result.push_back(byKey[entry->key]);
+    }
+    return result;
+}
+
 std::vector<const Movie*> newestList(const std::vector<const Movie*>& unique)
 {
     std::vector<const Movie*> sorted = unique;
@@ -236,6 +269,17 @@ std::vector<Shelf> build(const std::vector<Movie>& movies, const watchstate::Sto
         return shelves;
 
     const std::vector<const Movie*> unique = uniqueByKey(movies);
+
+    // The star shelf comes first: a favorite is the viewer's own choice, so it
+    // is the first thing on the screen.
+    std::vector<const Movie*> starred = favoriteList(unique, store);
+    if (!starred.empty()) {
+        Shelf shelf;
+        shelf.kind = ShelfKind::Favorites;
+        shelf.title = "Favorites";
+        shelf.movies = std::move(starred);
+        shelves.push_back(std::move(shelf));
+    }
 
     // The Continue shelf reads the watch store, so it changes as you watch.
     std::vector<const Movie*> resume = continueList(movies, store);
