@@ -27,7 +27,8 @@ export const DEFAULT_NPUBS = [
     'npub1nmq83muu5v0phkaew96amcwtqzle7u39ummz9nxg6dnnqt3zqjtse7vt4s',
     'npub1v8w2ghcq9pmd6mzs09qcp6sdfn4860cuvvydkauagh7trva0gt9qkxdeu2'
 ];
-const IGNORED_TAGS = ['480p', '720p', '1080p', 'tvstr', 'cinema archive', 'untitled curation'];
+// 'kinostr' is the name of the network, not a kind of film: it is never a genre.
+const IGNORED_TAGS = ['480p', '720p', '1080p', 'tvstr', 'kinostr', 'cinema archive', 'untitled curation'];
 
 let activeMoviesFetch: Promise<Movie[]> | null = null; // Promise-based lock to prevent race conditions
 // Cache for curator relays to avoid re-fetching in fetchSocialStats

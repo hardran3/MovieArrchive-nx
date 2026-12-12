@@ -7,8 +7,10 @@
 namespace moviearchive {
 namespace {
 
+// Tags that are never a genre. "kinostr" is the name of the network, not a
+// kind of film, so it is hidden everywhere.
 const std::vector<std::string> kIgnoredTags = {
-    "480p", "720p", "1080p", "tvstr", "cinema archive", "untitled curation"};
+    "480p", "720p", "1080p", "tvstr", "kinostr", "cinema archive", "untitled curation"};
 const std::vector<std::string> kResolutionTags = {"480p", "720p", "1080p"};
 
 const char* kPlaceholderCover = "https://placehold.co/400x600/050505/cyan?text=Cinema+Archive";

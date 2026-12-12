@@ -11,9 +11,13 @@
 namespace moviearchive {
 namespace {
 
-// 2:3, the shape of every cover, tall enough to fill the left of the screen.
-constexpr float kCoverWidth = 260.0f;
-constexpr float kCoverHeight = 390.0f;
+// Air around the screen content, and the strip that the buttons take at the
+// bottom. The cover fills what is left, so it uses the full height.
+constexpr float kPadTop = 30.0f;
+constexpr float kPadBottom = 24.0f;
+constexpr float kSidePad = 36.0f;
+constexpr float kButtonHeight = 42.0f;  // 8 + 26 + 8, the hint boxes
+constexpr float kButtonGap = 22.0f;
 
 // Same look as the header buttons of the library: icon, text, a light box.
 brls::Box* hintButton(const char* iconName, const std::string& text,
@@ -99,16 +103,21 @@ brls::View* DetailActivity::createContentView()
 {
     auto* root = new brls::Box(brls::Axis::COLUMN);
     root->setGrow(1.0f);
-    root->setPadding(30.0f, 36.0f, 24.0f, 36.0f);
+    root->setPadding(kPadTop, kSidePad, kPadBottom, kSidePad);
     root->setBackgroundColor(nvgRGBA(16, 16, 20, 255));
 
     auto* row = new brls::Box(brls::Axis::ROW);
     row->setGrow(1.0f);
 
-    // The cover, in the same 2:3 shape as the grid.
+    // The cover fills the height that is left, in the same 2:3 shape as the
+    // grid, so its width follows from that height.
+    const float coverHeight = brls::Application::contentHeight
+        - (kPadTop + kPadBottom + kButtonHeight + kButtonGap);
+    const float coverWidth = coverHeight * 2.0f / 3.0f;
+
     auto* coverBox = new brls::Box(brls::Axis::COLUMN);
-    coverBox->setWidth(kCoverWidth);
-    coverBox->setHeight(kCoverHeight);
+    coverBox->setWidth(coverWidth);
+    coverBox->setHeight(coverHeight);
     coverBox->setCornerRadius(8.0f);
     coverBox->setBackgroundColor(nvgRGBA(24, 24, 28, 255));
 
@@ -151,7 +160,7 @@ brls::View* DetailActivity::createContentView()
 
     // The buttons.
     auto* buttons = new brls::Box(brls::Axis::ROW);
-    buttons->setMarginTop(22.0f);
+    buttons->setMarginTop(kButtonGap);
     buttons->setAlignItems(brls::AlignItems::CENTER);
     buttons->addView(hintButton("switch_button_a", "Play", [this]() { play(); }));
     buttons->addView(hintButton("switch_button_b", "Back",
