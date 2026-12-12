@@ -573,6 +573,12 @@ Two faults came from the scrolling frame, not from the shelves:
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
 
+### The state file could not be replaced (2026-12-12)
+
+`state.json` held one old record and never changed, so every place was lost on a restart. The cause was the write: `watch_state::save()` wrote `state.json.tmp` and called `rename()` onto the file that was already there. The console's file service refuses that (`fsdev_rename` calls `fsFsRenameFile` and maps the failure to `EEXIST`), and the code only wrote a `remove` of the temp file, so the save failed in silence. The first save of the day worked because `state.json` did not exist yet.
+
+`save()` now removes the old file before the rename, and writes the file straight if the rename is still refused. A failed save is no longer silent: `watchstate::lastSaveError()` says what went wrong, and the player and the detail screen log `watch: the state file did not save (...)`. `tests/watch_state_test.cpp` checks that a second save over an existing file keeps the new place.
+
 ### One any-input check (2026-12-12)
 
 `ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.

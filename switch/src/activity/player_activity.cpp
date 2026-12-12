@@ -262,7 +262,8 @@ void PlayerActivity::saveProgress(bool force)
         MA_LOG("watch: '%s' at %.0f of %.0f s%s", state_->movie.title.c_str(), position, duration,
             force ? " (saved on close)" : "");
     }
-    watchstate::flush();
+    if (!watchstate::flush())
+        MA_LOG("watch: the state file did not save (%s)", watchstate::lastSaveError().c_str());
 }
 
 void PlayerActivity::onContentAvailable()

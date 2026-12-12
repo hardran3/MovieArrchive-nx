@@ -74,6 +74,15 @@ int main()
     assert(loadedSecond != nullptr && loadedSecond->watched);
     std::printf("watch: round trip keeps every field\n");
 
+    // A second save over the file that is already there: the place moves on.
+    watchstate::findOrAdd(loaded, "dQw4w9WgXcQ", 3000).position = 900.0;
+    assert(watchstate::save(path, loaded));
+    assert(watchstate::lastSaveError().empty());
+    watchstate::Store resaved;
+    assert(watchstate::load(path, resaved));
+    assert(watchstate::find(resaved, "dQw4w9WgXcQ")->position == 900.0);
+    std::printf("watch: a save over the old file keeps the new place\n");
+
     // Broken file: a load fails and leaves nothing behind.
     writeFile(path, "{ this is not json");
     watchstate::Store broken;

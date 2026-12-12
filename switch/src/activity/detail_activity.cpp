@@ -280,7 +280,8 @@ void DetailActivity::toggleFavorite()
         watchstate::sharedStore(), key_, watchstate::nowSeconds());
     entry.favorite = !entry.favorite;
     favorite_ = entry.favorite;
-    watchstate::flush();
+    if (!watchstate::flush())
+        MA_LOG("watch: the state file did not save (%s)", watchstate::lastSaveError().c_str());
 
     if (favoriteLabel_ != nullptr)
         favoriteLabel_->setText(favoriteText());
@@ -320,7 +321,8 @@ void DetailActivity::play(bool fromStart)
                 watchstate::sharedStore(), key_, watchstate::nowSeconds());
             entry.position = 0.0;
             entry.watched = false;
-            watchstate::flush();
+            if (!watchstate::flush())
+                MA_LOG("watch: the state file did not save (%s)", watchstate::lastSaveError().c_str());
             MA_LOG("watch: start over for '%s', the saved place is cleared", movie_.title.c_str());
         }
     }

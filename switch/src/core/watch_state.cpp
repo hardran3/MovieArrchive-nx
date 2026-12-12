@@ -16,6 +16,10 @@ using Json = nlohmann::json;
 
 constexpr int kFormatVersion = 1;
 
+// Why the last save() gave up, for the log. A save that fails in silence loses
+// every place the viewer left.
+std::string gLastSaveError;
+
 void makeParentDirectories(const std::string& path)
 {
     const size_t lastSlash = path.rfind('/');
@@ -135,6 +139,7 @@ bool load(const std::string& path, Store& out)
 bool save(const std::string& path, const Store& store)
 {
     makeParentDirectories(path);
+    gLastSaveError.clear();
 
     Json j;
     j["v"] = kFormatVersion;
@@ -150,21 +155,41 @@ bool save(const std::string& path, const Store& store)
         j["entries"].push_back(std::move(item));
     }
 
+    const std::string text = j.dump();
     const std::string temp = path + ".tmp";
     std::FILE* file = std::fopen(temp.c_str(), "wb");
-    if (file == nullptr)
+    if (file == nullptr) {
+        gLastSaveError = "cannot open " + temp;
         return false;
+    }
 
-    const std::string text = j.dump();
     const size_t written = std::fwrite(text.data(), 1, text.size(), file);
     std::fclose(file);
 
     if (written != text.size()) {
         std::remove(temp.c_str());
+        gLastSaveError = "short write to " + temp;
         return false;
     }
-    if (std::rename(temp.c_str(), path.c_str()) != 0) {
-        std::remove(temp.c_str());
+
+    // The file service of the console refuses to rename a file onto one that is
+    // already there, so the old file goes first. The state is small, so this
+    // costs one write.
+    std::remove(path.c_str());
+    if (std::rename(temp.c_str(), path.c_str()) == 0)
+        return true;
+
+    // Still refused: write the file straight, so the place is not lost.
+    std::remove(temp.c_str());
+    std::FILE* direct = std::fopen(path.c_str(), "wb");
+    if (direct == nullptr) {
+        gLastSaveError = "cannot open " + path;
+        return false;
+    }
+    const size_t again = std::fwrite(text.data(), 1, text.size(), direct);
+    std::fclose(direct);
+    if (again != text.size()) {
+        gLastSaveError = "short write to " + path;
         return false;
     }
     return true;
@@ -208,6 +233,8 @@ double resumePosition(const Store& store, const std::string& key)
     const Entry* entry = find(store, key);
     return entry != nullptr && canResume(*entry) ? entry->position : 0.0;
 }
+
+const std::string& lastSaveError() { return gLastSaveError; }
 
 Store& sharedStore()
 {
