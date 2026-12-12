@@ -13,7 +13,7 @@ namespace moviearchive::home {
 enum class ShelfKind {
     Continue,  // films with a saved place
     Newest,    // by createdAt
-    TopRated,  // a random pick of the best liked and the best zapped
+    TopRated,  // a random pick of the best liked and the best zapped films
     Genre,     // a random pick of one genre
 };
 
@@ -30,8 +30,6 @@ constexpr int kShelfSize = 10;
 constexpr int kGenreShelves = 6;
 // A genre needs this many films before it gets a shelf.
 constexpr int kMinGenreMovies = 10;
-// Under this many films the top cut is too small to mean anything.
-constexpr int kMinTopRatedMovies = 12;
 
 // A film under this many seconds is not worth a Continue cover.
 constexpr double kContinueMinSeconds = 30.0;

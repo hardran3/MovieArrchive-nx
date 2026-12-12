@@ -121,9 +121,13 @@ int main()
     // No Continue shelf without a saved place, and the fixed order holds.
     assert(countKind(shelves, home::ShelfKind::Continue) == 0);
 
-    // Every shelf holds 10 covers at most.
+    // Every shelf holds 10 covers at most. Top rated can be shorter: likes and
+    // zaps point at the same 7 films here, so its join holds 7.
     for (const auto& shelf : shelves)
-        assert(static_cast<int>(shelf.movies.size()) == home::kShelfSize);
+        assert(static_cast<int>(shelf.movies.size()) <= home::kShelfSize);
+    assert(static_cast<int>(shelves[0].movies.size()) == home::kShelfSize);
+    assert(static_cast<int>(shelves[2].movies.size()) == home::kShelfSize);
+    assert(static_cast<int>(shelves[1].movies.size()) == 7);
     std::printf("home: 10 covers a shelf, at most\n");
 
     // Newest is the 10 newest, newest first.
@@ -194,7 +198,8 @@ int main()
         std::printf("home: Continue stops at 10 covers\n");
     }
 
-    // A small library has no top cut: the best by likes comes first.
+    // A film with no like and no zap is never in the top rated row, even when
+    // that leaves the row nearly empty.
     {
         std::vector<Movie> small;
         for (int i = 0; i < 8; i++)
@@ -202,10 +207,11 @@ int main()
         const std::vector<home::Shelf> picked = home::build(small, {}, 100);
         const home::Shelf* top = findShelf(picked, home::ShelfKind::TopRated);
         assert(top != nullptr);
-        assert(top->movies.size() == 8);
+        // Seven films have likes, so the top quarter is one film: s7.
+        assert(top->movies.size() == 1);
         assert(top->movies.front()->id == "s7");
-        assert(top->movies.back()->id == "s0");
-        std::printf("home: under %d films Top rated is the best by likes\n", home::kMinTopRatedMovies);
+        assert(!shelfHas(*top, "s0"));
+        std::printf("home: Top rated skips a film with no like and no zap\n");
     }
 
     // 40 films: only the best quarter by likes or by zaps can be picked.
@@ -218,14 +224,18 @@ int main()
         const home::Shelf* top = findShelf(picked, home::ShelfKind::TopRated);
         assert(top != nullptr);
         assert(static_cast<int>(top->movies.size()) == home::kShelfSize);
+        // 39 films have likes, so its quarter is 9: t39 down to t31. 19 films
+        // have zaps, so its quarter is 4: t19 down to t16.
         for (const auto* movie : top->movies) {
-            const bool topLikes = movie->likes >= 30;
-            const bool topZaps = movie->zapAmount >= 10;
+            const bool topLikes = movie->likes >= 31;
+            const bool topZaps = movie->zapAmount >= 16;
             assert(topLikes || topZaps);
         }
-        // The worst film of both lists never shows.
+        // The film with no like and no zap never shows, and neither does a low
+        // score, which used to come in when the row was topped up.
         assert(!shelfHas(*top, "t0"));
-        std::printf("home: Top rated is a pick of the top quarter by likes and by zaps\n");
+        assert(!shelfHas(*top, "t5"));
+        std::printf("home: Top rated is the top quarter by likes and by zaps, joined\n");
     }
 
     // The genre shelves: 10 films needed, 6 shelves at most.
@@ -253,6 +263,20 @@ int main()
             }
         }
         std::printf("home: 6 genre shelves, each with 10 covers of that genre\n");
+
+        // A row of only rated films: with two of them the join is two, and the
+        // row stays two rather than fill up with unrated films.
+        std::vector<Movie> fewRated;
+        for (int i = 0; i < 20; i++)
+            fewRated.push_back(makeMovie("u" + std::to_string(i), i, i < 18 ? 0 : 10 + i, 0));
+        const std::vector<home::Shelf> rated = home::build(fewRated, {}, 100);
+        const home::Shelf* ratedTop = findShelf(rated, home::ShelfKind::TopRated);
+        assert(ratedTop != nullptr);
+        // Two films have likes, and a quarter of two is 0, so the cut is one.
+        assert(ratedTop->movies.size() == 1);
+        assert(shelfHas(*ratedTop, "u19"));
+        assert(!shelfHas(*ratedTop, "u0"));
+        std::printf("home: a short Top rated row stays short\n");
 
         // Nine films in a genre is not enough for a shelf.
         std::vector<Movie> few;

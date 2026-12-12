@@ -118,69 +118,59 @@ std::vector<const Movie*> newestList(const std::vector<const Movie*>& unique)
     return sorted;
 }
 
-std::vector<const Movie*> bestFirst(const std::vector<const Movie*>& unique)
+bool byLikes(const Movie* a, const Movie* b)
 {
-    std::vector<const Movie*> sorted = unique;
-    std::sort(sorted.begin(), sorted.end(), [](const Movie* a, const Movie* b) {
-        if (a->likes != b->likes)
-            return a->likes > b->likes;
-        if (a->zapAmount != b->zapAmount)
-            return a->zapAmount > b->zapAmount;
-        return a->id < b->id;
-    });
-    if (static_cast<int>(sorted.size()) > kShelfSize)
-        sorted.resize(static_cast<size_t>(kShelfSize));
-    return sorted;
+    if (a->likes != b->likes)
+        return a->likes > b->likes;
+    if (a->zapAmount != b->zapAmount)
+        return a->zapAmount > b->zapAmount;
+    return a->id < b->id;
 }
 
+bool byZaps(const Movie* a, const Movie* b)
+{
+    if (a->zapAmount != b->zapAmount)
+        return a->zapAmount > b->zapAmount;
+    if (a->likes != b->likes)
+        return a->likes > b->likes;
+    return a->id < b->id;
+}
+
+// The best quarter of the films that have likes, joined with the best quarter of
+// the films that have zaps, and then 10 random films of that join.
+//
+// A film with no like and no zap takes no part: it is not rated, and it must not
+// win a place by being the only one left. For the same reason the row is not
+// topped up: a short join gives a short row, and a low score never enters.
 std::vector<const Movie*> topRatedList(const std::vector<const Movie*>& unique, Rng& rng)
 {
-    if (static_cast<int>(unique.size()) < kMinTopRatedMovies)
-        return bestFirst(unique);
+    std::vector<const Movie*> liked;
+    std::vector<const Movie*> zapped;
+    for (const Movie* movie : unique) {
+        if (movie->likes > 0)
+            liked.push_back(movie);
+        if (movie->zapAmount > 0)
+            zapped.push_back(movie);
+    }
 
-    // The best quarter by likes and the best quarter by zaps, joined.
-    const size_t cut = std::max<size_t>(1, unique.size() / 4);
+    std::sort(liked.begin(), liked.end(), byLikes);
+    std::sort(zapped.begin(), zapped.end(), byZaps);
 
-    std::vector<const Movie*> byLikes = unique;
-    std::sort(byLikes.begin(), byLikes.end(), [](const Movie* a, const Movie* b) {
-        if (a->likes != b->likes)
-            return a->likes > b->likes;
-        if (a->zapAmount != b->zapAmount)
-            return a->zapAmount > b->zapAmount;
-        return a->id < b->id;
-    });
-
-    std::vector<const Movie*> byZaps = unique;
-    std::sort(byZaps.begin(), byZaps.end(), [](const Movie* a, const Movie* b) {
-        if (a->zapAmount != b->zapAmount)
-            return a->zapAmount > b->zapAmount;
-        if (a->likes != b->likes)
-            return a->likes > b->likes;
-        return a->id < b->id;
-    });
+    const size_t cutLikes = std::max<size_t>(1, liked.size() / 4);
+    const size_t cutZaps = std::max<size_t>(1, zapped.size() / 4);
 
     std::set<std::string> seen;
     std::vector<const Movie*> pool;
-    for (size_t i = 0; i < cut; i++) {
-        for (const Movie* movie : {byLikes[i], byZaps[i]}) {
-            if (seen.insert(keyOf(*movie)).second)
-                pool.push_back(movie);
-        }
+    for (size_t i = 0; i < liked.size() && i < cutLikes; i++) {
+        if (seen.insert(keyOf(*liked[i])).second)
+            pool.push_back(liked[i]);
+    }
+    for (size_t i = 0; i < zapped.size() && i < cutZaps; i++) {
+        if (seen.insert(keyOf(*zapped[i])).second)
+            pool.push_back(zapped[i]);
     }
 
-    // Likes and zaps can point at the same films, so the two quarters can be
-    // one small set. The row is topped up with the next best, never left short.
-    if (static_cast<int>(pool.size()) < kShelfSize) {
-        for (const Movie* movie : bestFirst(unique)) {
-            if (static_cast<int>(pool.size()) >= kShelfSize)
-                break;
-            if (!seen.insert(keyOf(*movie)).second)
-                continue;
-            pool.push_back(movie);
-        }
-    }
-
-    // Then the pick of the day, so the row is not the same order every time.
+    // The pick of the six hours, so the row is not the same order every time.
     shuffle(pool, rng);
     if (static_cast<int>(pool.size()) > kShelfSize)
         pool.resize(static_cast<size_t>(kShelfSize));
