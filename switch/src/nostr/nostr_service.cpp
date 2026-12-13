@@ -54,115 +54,122 @@ std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vec
 
     const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
 
-    // One socket per relay for the whole pass: opened at that relay's first batch and
-    // closed when the pass ends. Each relay is asked once per batch, so 11 batches
-    // meant 11 TLS handshakes per relay, which was most of the cost (about 9 s a
-    // batch, 100 s a pass). Everything else is the shape of `edb9e3d`, the build that
-    // found the interactions every time: one relay at a time, sub id q, 50 ids,
-    // poll(100), 4 s of silence, no linger, no request limit.
-    std::map<std::string, std::unique_ptr<RelayClient>> sockets;
+    // One REQ per relay for the whole pass, with several filters joined by OR
+    // (NIP-01): 50 ids per filter, up to 8 filters per request, so 530 ids is two
+    // asks. There is no CLOSE between the asks of one relay; the subscriptions end
+    // when the relay's turn is over. The build before this one closed each
+    // subscription and asked again on the same socket, and every relay hung up right
+    // after the first CLOSE: `relay connection lost` on six sockets at once.
+    constexpr size_t kFiltersPerRequest = 8;
+    const size_t idsPerFilter = batchSize > 0 ? static_cast<size_t>(batchSize) : 50;
+
+    std::vector<std::vector<Filter>> requests;
+    {
+        std::vector<Filter> filters;
+        for (size_t start = 0; start < eventIds.size(); start += idsPerFilter) {
+            const size_t end = std::min(eventIds.size(), start + idsPerFilter);
+            Filter filter;
+            filter.kinds = {7, 9735};
+            filter.eventIds.assign(eventIds.begin() + static_cast<long>(start), eventIds.begin() + static_cast<long>(end));
+            filters.push_back(std::move(filter));
+            if (filters.size() == kFiltersPerRequest) {
+                requests.push_back(std::move(filters));
+                filters.clear();
+            }
+        }
+        if (!filters.empty())
+            requests.push_back(std::move(filters));
+    }
 
     std::vector<NostrEvent> interactions;
     std::set<std::string> seenIds;
-    size_t batchIndex = 0;
-    // Every ask gets its own subscription id. The kept socket sees one REQ per batch,
-    // and a relay that has already closed `q` on that connection ends a second REQ
-    // with the same name at once, with an empty answer: batches 1 to 10 came back
-    // with 0 in 10 ms per relay until each ask had its own id.
     int subCounter = 0;
 
-    for (size_t start = 0; start < eventIds.size(); start += static_cast<size_t>(batchSize)) {
-        if (stopped(options)) {
-            logLine(options, "social: stopped after " + std::to_string(batchIndex) + " batches");
+    for (const auto& relayUrl : relays) {
+        if (stopped(options))
             break;
+        if (options.health != nullptr && !options.health->healthy(relayUrl, nowMs())) {
+            logLine(options, relayUrl + ": skipped, it did not answer before");
+            continue;
         }
-        const size_t end = std::min(eventIds.size(), start + static_cast<size_t>(batchSize));
-        Filter filter;
-        filter.kinds = {7, 9735};
-        filter.eventIds.assign(eventIds.begin() + static_cast<long>(start), eventIds.begin() + static_cast<long>(end));
 
-        size_t batchCount = 0;
-        for (const auto& relayUrl : relays) {
-            if (stopped(options))
-                break;
-            if (options.health != nullptr && !options.health->healthy(relayUrl, nowMs())) {
-                logLine(options, relayUrl + ": skipped, it did not answer before");
-                continue;
-            }
+        // One socket for this relay for the whole pass.
+        auto fresh = std::make_unique<RelayClient>();
+        if (!fresh->connect(relayUrl, options.relay)) {
+            logLine(options, relayUrl + ": " + fresh->lastError());
+            if (options.health != nullptr && !stopped(options))
+                options.health->failed(relayUrl, nowMs());
+            continue;
+        }
+        RelayClient* client = fresh.get();
 
-            RelayClient* client = nullptr;
-            const auto found = sockets.find(relayUrl);
-            if (found != sockets.end()) {
-                client = found->second.get();
-            } else {
-                auto fresh = std::make_unique<RelayClient>();
-                if (fresh->connect(relayUrl, options.relay)) {
-                    client = fresh.get();
-                    sockets.emplace(relayUrl, std::move(fresh));
-                } else {
-                    logLine(options, relayUrl + ": " + fresh->lastError());
-                }
-            }
-            if (client == nullptr) {
-                if (options.health != nullptr && !stopped(options))
-                    options.health->failed(relayUrl, nowMs());
-                continue;
-            }
+        std::vector<std::string> subIds;
+        size_t relayEvents = 0;
+        bool alive = true;
+
+        for (size_t index = 0; index < requests.size() && alive && !stopped(options); index++) {
+            const std::string subId = "q" + std::to_string(++subCounter);
+            subIds.push_back(subId);
 
             std::vector<NostrEvent> events;
-            bool alive = true;
-            const std::string subId = "q" + std::to_string(++subCounter);
-            if (!client->sendText(buildReq(subId, filter))) {
+            if (!client->sendText(buildReq(subId, requests[index]))) {
                 logLine(options, relayUrl + ": cannot send REQ");
                 alive = false;
-            } else {
-                bool eose = false;
-                int idleMs = 0;
-                while (!eose && alive && idleMs < options.pageIdleTimeoutMs && !stopped(options)) {
-                    bool sawFrame = false;
-                    alive = client->poll(100, [&](const std::string& text) {
-                        sawFrame = true;
-                        const Frame frame = parseFrame(text);
-                        if (frame.type == FrameType::Event) {
-                            events.push_back(frame.event);
-                        } else if (frame.type == FrameType::EndOfStoredEvents) {
-                            eose = true;
-                        } else if (frame.type == FrameType::Closed) {
-                            logLine(options, relayUrl + ": subscription closed: " + frame.message);
-                            eose = true;
-                        } else if (frame.type == FrameType::Notice) {
-                            logLine(options, relayUrl + ": notice: " + frame.message);
-                        }
-                    });
-                    idleMs = sawFrame ? 0 : idleMs + 100;
-                }
+                break;
             }
 
-            if (!alive) {
-                const std::string error = client->lastError();
-                if (options.health != nullptr && !stopped(options))
-                    options.health->failed(relayUrl, nowMs());
-                logLine(options, relayUrl + ": " + error);
-                sockets.erase(relayUrl);  // the destructor closes the socket
-                continue;
+            bool eose = false;
+            int idleMs = 0;
+            while (!eose && alive && idleMs < options.pageIdleTimeoutMs && !stopped(options)) {
+                bool sawFrame = false;
+                alive = client->poll(100, [&](const std::string& text) {
+                    sawFrame = true;
+                    const Frame frame = parseFrame(text);
+                    if (frame.type == FrameType::Event) {
+                        events.push_back(frame.event);
+                    } else if (frame.type == FrameType::EndOfStoredEvents) {
+                        eose = true;
+                    } else if (frame.type == FrameType::Closed) {
+                        logLine(options, relayUrl + ": subscription closed: " + frame.message);
+                        eose = true;
+                    } else if (frame.type == FrameType::Notice) {
+                        logLine(options, relayUrl + ": notice: " + frame.message);
+                    }
+                });
+                idleMs = sawFrame ? 0 : idleMs + 100;
             }
-            if (options.health != nullptr)
-                options.health->ok(relayUrl);
 
-            client->sendText(buildClose(subId));
             for (auto& event : events) {
                 if (seenIds.insert(event.id).second) {
                     interactions.push_back(std::move(event));
-                    batchCount++;
+                    relayEvents++;
                 }
             }
-            logLine(options, relayUrl + ": " + std::to_string(events.size()) + " replies");
+            logLine(options, relayUrl + ": request " + std::to_string(index) + ", "
+                + std::to_string(events.size()) + " events, " + (eose ? "EOSE" : "no answer"));
         }
 
-        logLine(options, "social batch " + std::to_string(batchIndex++) + ": " + std::to_string(batchCount)
-                + " interactions");
+        // The subscriptions end here, after the last ask of this relay.
+        for (const auto& subId : subIds) {
+            if (alive)
+                client->sendText(buildClose(subId));
+        }
+
+        if (!alive) {
+            const std::string error = client->lastError();
+            if (options.health != nullptr && !stopped(options))
+                options.health->failed(relayUrl, nowMs());
+            logLine(options, relayUrl + ": " + error);
+        } else if (options.health != nullptr) {
+            options.health->ok(relayUrl);
+        }
+
+        logLine(options, relayUrl + ": " + std::to_string(relayEvents) + " replies");
+        // The socket closes here, at the end of the relay's turn.
     }
 
+    logLine(options, "social: " + std::to_string(requests.size()) + " requests per relay, "
+        + std::to_string(interactions.size()) + " interactions");
     return summarizeInteractions(interactions);
 }
 

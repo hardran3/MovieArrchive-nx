@@ -64,11 +64,11 @@ public:
     std::vector<NostrEvent> fetchNotes(const std::vector<std::string>& authors, const std::vector<int>& kinds,
         int64_t since, const FetchOptions& options, int* relaysAnswered = nullptr);
 
-    // Likes and zaps for these event ids, in batches so relays do not choke. One
-    // socket per relay is kept for the whole pass, so the same relay is asked 11
-    // times over one connection and not 11. One relay at a time, sub id q, 50 ids,
-    // poll(100), 4 s of silence: the shape of `edb9e3d`, which found the interactions
-    // every run. The parallel version of it came back empty on the console.
+    // Likes and zaps for these event ids. One socket per relay for the whole pass,
+    // one relay at a time, and one or two REQs per relay with several filters joined
+    // by OR (NIP-01): 50 ids per filter, up to 8 filters per request. No CLOSE between
+    // the asks: every relay hung up right after the first CLOSE on a kept socket.
+    // `batchSize` is the number of ids in one filter. `poll(100)`, 4 s of silence.
     std::map<std::string, SocialCount> fetchSocialStats(const std::vector<std::string>& eventIds,
         const FetchOptions& options, int batchSize = 50);
 };

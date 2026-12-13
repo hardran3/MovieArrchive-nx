@@ -40,6 +40,16 @@ std::string buildReq(const std::string& subId, const Filter& filter)
     return message.dump();
 }
 
+std::string buildReq(const std::string& subId, const std::vector<Filter>& filters)
+{
+    Json message = Json::array();
+    message.push_back("REQ");
+    message.push_back(subId);
+    for (const auto& filter : filters)
+        message.push_back(Json::parse(buildFilterJson(filter)));
+    return message.dump();
+}
+
 std::string buildClose(const std::string& subId)
 {
     return Json::array({"CLOSE", subId}).dump();

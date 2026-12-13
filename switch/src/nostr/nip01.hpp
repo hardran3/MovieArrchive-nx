@@ -23,6 +23,10 @@ std::string buildFilterJson(const Filter& filter);
 // ["REQ","<subId>",{...}]
 std::string buildReq(const std::string& subId, const Filter& filter);
 
+// ["REQ","<subId>",{...},{...},...]. NIP-01 joins the filters with OR, so one
+// request can ask for several lists of ids at once.
+std::string buildReq(const std::string& subId, const std::vector<Filter>& filters);
+
 // ["CLOSE","<subId>"]
 std::string buildClose(const std::string& subId);
 
