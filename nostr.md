@@ -30,8 +30,10 @@ Read from `movie-archive/src/services/nostr.ts` (line numbers of the copy in thi
   happens to be on a seed. The clients that do it well keep a small set of relays that hold metadata
   and not notes; the `koteitan/nostr-research` table names `wss://purplepag.es`,
   `wss://directory.yabu.me`, `wss://indexer.coracle.social` and `wss://user.kindpag.es` for kinds
-  `0`, `3` and `10002`. Our port takes the first two, in their own list in `config.json`, and asks them
-  for kinds `0` and `10002` and never for `1`.
+  `0`, `3` and `10002`. Our port takes `wss://purplepag.es`, `wss://directory.yabu.me` and
+  `wss://indexer.coracle.social`, in their own list in `config.json`, and asks them for kinds `0` and
+  `10002` and never for `1`. They are defaults only: the Settings screen has no rows for them, and the
+  list is there so that a person can still change it on the card.
 
 ## 2. What our app does now
 
@@ -140,7 +142,7 @@ One new step before the library fetch, in `runWorker()`:
 1. Build the enabled curator keys from the config (not from `defaultNpubs()`).
 2. Ask the **metadata relays first, then our relays** for kind `10002` of those keys, with
    `fetchNotes(pubkeys, {10002}, 0, options)`. The metadata relays (`wss://purplepag.es`,
-   `wss://directory.yabu.me` by default) keep a relay list even when the curator never wrote a note on
+   `wss://directory.yabu.me`, `wss://indexer.coracle.social` by default) keep a relay list even when the curator never wrote a note on
    a seed, which is the case the five seeds miss. The same list is asked for kind `0` before the notes
    are fetched, and those profiles go into the library.
 3. Pick each curator's relays with the web rule: tag `["r", url]` with no third part or `write`, strip
@@ -241,7 +243,7 @@ Each one builds and can be checked on the console alone. One commit each.
    list. The card check: the outbox lines in the log on a start, `outbox` entries in `config.json`, and
    a note that only sits on a curator's own relay in the library after the step. The kind `10002` and
    kind `0` requests go to the metadata relays of the config (`wss://purplepag.es`,
-   `wss://directory.yabu.me` by default) before our own, because a profile or a relay list often lives
+   `wss://directory.yabu.me`, `wss://indexer.coracle.social` by default) before our own, because a profile or a relay list often lives
    only there; `profiles: 3 of 4 curators have one` is the log line for the kind 0 pass.
 5. **Unresponsive relays**: `connectTimeoutMs`, `core/relay_health` with its test, the skip in the
    lists, the Settings count. Check: pull the network cable out and look at a start; the refresh should

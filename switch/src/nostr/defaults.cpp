@@ -19,6 +19,7 @@ const std::vector<std::string>& defaultMetadataRelays()
     static const std::vector<std::string> relays = {
         "wss://purplepag.es",
         "wss://directory.yabu.me",
+        "wss://indexer.coracle.social",
     };
     return relays;
 }
