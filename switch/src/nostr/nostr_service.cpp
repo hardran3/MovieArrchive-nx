@@ -65,6 +65,11 @@ std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vec
     std::vector<NostrEvent> interactions;
     std::set<std::string> seenIds;
     size_t batchIndex = 0;
+    // Every ask gets its own subscription id. The kept socket sees one REQ per batch,
+    // and a relay that has already closed `q` on that connection ends a second REQ
+    // with the same name at once, with an empty answer: batches 1 to 10 came back
+    // with 0 in 10 ms per relay until each ask had its own id.
+    int subCounter = 0;
 
     for (size_t start = 0; start < eventIds.size(); start += static_cast<size_t>(batchSize)) {
         if (stopped(options)) {
@@ -106,7 +111,8 @@ std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vec
 
             std::vector<NostrEvent> events;
             bool alive = true;
-            if (!client->sendText(buildReq("q", filter))) {
+            const std::string subId = "q" + std::to_string(++subCounter);
+            if (!client->sendText(buildReq(subId, filter))) {
                 logLine(options, relayUrl + ": cannot send REQ");
                 alive = false;
             } else {
@@ -143,7 +149,7 @@ std::map<std::string, SocialCount> NostrService::fetchSocialStats(const std::vec
             if (options.health != nullptr)
                 options.health->ok(relayUrl);
 
-            client->sendText(buildClose("q"));
+            client->sendText(buildClose(subId));
             for (auto& event : events) {
                 if (seenIds.insert(event.id).second) {
                     interactions.push_back(std::move(event));
