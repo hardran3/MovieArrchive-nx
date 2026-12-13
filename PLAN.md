@@ -534,10 +534,10 @@ screen never leaves the viewer in the sidebar. The screen opens on the first tab
 is written at once, and a write that fails says so on the status line and in the red box of Home
 (`Kind::Config`).
 
-The sidebar is 150 points wide, not the 410 of the theme, and its air is cut with it: the theme keeps
+The sidebar is 180 points wide, not the 410 of the theme, and its air is cut with it: the theme keeps
 80 points free on the left of the column, 40 on the right, and 70 point items, so a narrow column had
-no room left for the words. `setSidebarStyle()` sets `brls/tab_frame/sidebar_width` to 150,
-`brls/sidebar/padding_left` and `padding_right` to 8, `padding_top` and `padding_bottom` to 6,
+no room left for the words. `setSidebarStyle()` sets `brls/tab_frame/sidebar_width` to 180,
+`brls/sidebar/padding_left` to 16, `padding_right` to 8, `padding_top` and `padding_bottom` to 6,
 `item_height` to 52, `item_font_size` to 20 and `item_accent_margin_sides` to 6. It runs before the
 frame is made, because the frame and its items read these numbers when they inflate. The numbers are
 global, so any later `brls::TabFrame` is narrow too; that is the shape this screen wants.

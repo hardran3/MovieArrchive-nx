@@ -25,13 +25,13 @@ const NVGcolor kValueColor = nvgRGBA(210, 210, 218, 255);
 // space and no room for the words, so the numbers are set for a narrow column.
 // The frame and its items read these metrics when they are made, so they go in
 // before the frame exists.
-constexpr float kSidebarWidth = 150.0f;
+constexpr float kSidebarWidth = 180.0f;
 
 void setSidebarStyle()
 {
     brls::Style style = brls::getStyle();
     style.addMetric("brls/tab_frame/sidebar_width", kSidebarWidth);
-    style.addMetric("brls/sidebar/padding_left", 8.0f);
+    style.addMetric("brls/sidebar/padding_left", 16.0f);
     style.addMetric("brls/sidebar/padding_right", 8.0f);
     style.addMetric("brls/sidebar/padding_top", 6.0f);
     style.addMetric("brls/sidebar/padding_bottom", 6.0f);
