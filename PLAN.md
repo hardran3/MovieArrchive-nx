@@ -517,7 +517,10 @@ The tabs, with the names in a sidebar on the left:
 - **General** holds the version, the build stamp, the folder, `Curators  4, 4 on` and `Relays  5, 5 on`
   (a press on either count opens that tab), `Read the lists from the card` and `Reset the lists to the
   defaults`. A line under them says that a list edited over FTP comes in without a restart.
-- **Curators** holds one line for now: the rows come at the next milestone.
+- **Curators** holds one row for each curator: the kind 0 name with the start of the npub under it
+  (`npub1tn2lsp...chmc3`), or the npub alone when the library has no profile for it. `A` turns one on
+  or off and `X` removes it, as on Relays. The names come from the profiles of the library that is in
+  memory, which Home hands to the screen, so no library file is parsed for them.
 - **Relays** holds one row for each relay, with `On` or `Off` on the right.
 
 A row:

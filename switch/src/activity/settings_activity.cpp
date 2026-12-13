@@ -1,9 +1,12 @@
 #include "activity/settings_activity.hpp"
 
+#include <json.hpp>
+
 #include <string>
 
 #include <borealis/core/style.hpp>
 
+#include "core/bech32.hpp"
 #include "core/build_info.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
@@ -14,6 +17,7 @@ namespace {
 
 constexpr float kPad = 26.0f;
 constexpr float kRowHeight = 46.0f;
+constexpr float kTallRowHeight = 58.0f;  // a row with a line under the name
 constexpr float kRowGap = 6.0f;
 
 const NVGcolor kOnColor = nvgRGBA(150, 220, 170, 255);
@@ -75,6 +79,15 @@ brls::Box* tabBox()
     return box;
 }
 
+// "npub1tn2lsp...chmc3": enough to tell two curators apart in a row, and short
+// enough to sit under a name.
+std::string shortNpub(const std::string& npub)
+{
+    if (npub.size() <= 20)
+        return npub;
+    return npub.substr(0, 12) + "..." + npub.substr(npub.size() - 5);
+}
+
 brls::Label* note(const std::string& words)
 {
     auto* label = new brls::Label();
@@ -92,21 +105,37 @@ brls::Label* note(const std::string& words)
 // focus never lands on a line that does nothing.
 class SettingsActivity::Row : public brls::Box {
 public:
-    explicit Row(const std::string& name)
+    // `subtitle` is the small grey line under the name: the npub under a curator
+    // name. A row without one keeps the one-line height.
+    explicit Row(const std::string& name, const std::string& subtitle = {})
     {
         setAxis(brls::Axis::ROW);
-        setHeight(kRowHeight);
+        setHeight(subtitle.empty() ? kRowHeight : kTallRowHeight);
         setMarginBottom(kRowGap);
         setPadding(0.0f, 16.0f, 0.0f, 16.0f);
         setCornerRadius(8.0f);
         setBackgroundColor(nvgRGBA(255, 255, 255, 26));
         setAlignItems(brls::AlignItems::CENTER);
 
+        auto* texts = new brls::Box(brls::Axis::COLUMN);
+        texts->setGrow(1.0f);
+        texts->setAlignItems(brls::AlignItems::FLEX_START);
+        texts->setJustifyContent(brls::JustifyContent::CENTER);
+
         auto* nameLabel = new brls::Label();
         nameLabel->setText(name);
         nameLabel->setFontSize(17.0f);
-        nameLabel->setGrow(1.0f);
-        addView(nameLabel);
+        texts->addView(nameLabel);
+
+        if (!subtitle.empty()) {
+            auto* subLabel = new brls::Label();
+            subLabel->setText(subtitle);
+            subLabel->setFontSize(13.0f);
+            subLabel->setTextColor(nvgRGBA(150, 150, 158, 255));
+            subLabel->setMarginTop(2.0f);
+            texts->addView(subLabel);
+        }
+        addView(texts);
 
         value_ = new brls::Label();
         value_->setFontSize(15.0f);
@@ -155,6 +184,11 @@ private:
     std::function<void()> select_;
     std::function<void()> remove_;
 };
+
+SettingsActivity::SettingsActivity(std::map<std::string, std::string> profiles)
+    : profiles_(std::move(profiles))
+{
+}
 
 SettingsActivity::~SettingsActivity()
 {
@@ -244,6 +278,7 @@ void SettingsActivity::onContentAvailable()
 void SettingsActivity::forgetTabViews()
 {
     relayScroll_ = nullptr;
+    curatorScroll_ = nullptr;
     countRelays_ = nullptr;
     countCurators_ = nullptr;
     rows_.clear();
@@ -305,9 +340,114 @@ brls::View* SettingsActivity::createCuratorsTab()
     activeTab_ = 1;
 
     auto* box = tabBox();
-    box->addView(note("The curator rows come next. Until then the four curators of config.json are used "
-                      "as they are, and the count is on General."));
+    box->addView(note("A curator that is off stays in the file. A new list is used at the next start."));
+
+    curatorScroll_ = new brls::ScrollingFrame();
+    curatorScroll_->setGrow(1.0f);
+    curatorScroll_->setMarginTop(8.0f);
+    box->addView(curatorScroll_);
+
+    fillCuratorRows(0);
     return box;
+}
+
+std::string SettingsActivity::curatorName(const std::string& npub)
+{
+    const auto known = names_.find(npub);
+    if (known != names_.end())
+        return known->second;
+
+    std::string name;
+    const auto pubkey = npubToHex(npub);
+    if (pubkey.has_value()) {
+        const auto profile = profiles_.find(*pubkey);
+        if (profile != profiles_.end()) {
+            const auto j = nlohmann::json::parse(profile->second, nullptr, false);
+            if (!j.is_discarded() && j.is_object()) {
+                auto field = j.find("name");
+                if (field == j.end() || !field->is_string() || field->get<std::string>().empty())
+                    field = j.find("display_name");
+                if (field != j.end() && field->is_string())
+                    name = field->get<std::string>();
+            }
+        }
+    }
+
+    names_[npub] = name;
+    return name;
+}
+
+void SettingsActivity::fillCuratorRows(size_t focusIndex)
+{
+    if (curatorScroll_ == nullptr)
+        return;
+
+    auto* column = new brls::Box(brls::Axis::COLUMN);
+    rows_.clear();
+
+    if (config_.curators.empty()) {
+        column->addView(note("No curator is in the list. General puts the defaults back."));
+    } else {
+        rows_.reserve(config_.curators.size());
+        for (size_t i = 0; i < config_.curators.size(); i++) {
+            config::Curator& curator = config_.curators[i];
+            const std::string name = curatorName(curator.npub);
+            // Keep the name in the file, so the row needs no profile next time.
+            if (!name.empty())
+                curator.name = name;
+
+            auto* row = name.empty() ? new Row(shortNpub(curator.npub)) : new Row(name, shortNpub(curator.npub));
+            row->setValue(curator.on ? "On" : "Off", curator.on ? kOnColor : kOffColor);
+            row->setSelect([this, i, row]() { toggleCurator(i, row); });
+            row->setRemove([this, i]() { askRemoveCurator(i); });
+            rows_.push_back(row);
+            column->addView(row);
+        }
+    }
+
+    curatorScroll_->setContentView(column);
+
+    if (!rows_.empty()) {
+        const size_t index = focusIndex < rows_.size() ? focusIndex : rows_.size() - 1;
+        brls::Application::giveFocus(rows_[index]);
+    }
+}
+
+void SettingsActivity::toggleCurator(size_t index, Row* row)
+{
+    if (index >= config_.curators.size())
+        return;
+
+    config::Curator& curator = config_.curators[index];
+    curator.on = !curator.on;
+    if (row != nullptr)
+        row->setValue(curator.on ? "On" : "Off", curator.on ? kOnColor : kOffColor);
+    MA_LOG("settings: curator %s is %s", curator.npub.c_str(), curator.on ? "on" : "off");
+    save();
+}
+
+void SettingsActivity::askRemoveCurator(size_t index)
+{
+    if (index >= config_.curators.size())
+        return;
+
+    const std::string name = curatorName(config_.curators[index].npub);
+    const std::string shown = name.empty() ? shortNpub(config_.curators[index].npub) : name;
+    auto* dialog = new brls::Dialog("Remove " + shown + "?");
+    dialog->addButton("Remove", [this, index]() { removeCurator(index); });
+    dialog->addButton("Keep", [] {});
+    dialog->open();
+}
+
+void SettingsActivity::removeCurator(size_t index)
+{
+    if (index >= config_.curators.size())
+        return;
+
+    MA_LOG("settings: curator %s removed", config_.curators[index].npub.c_str());
+    config_.curators.erase(config_.curators.begin() + static_cast<long>(index));
+    save();
+    fillCuratorRows(index);
 }
 
 brls::View* SettingsActivity::createRelaysTab()

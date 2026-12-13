@@ -209,8 +209,14 @@ Each one builds and can be checked on the console alone. One commit each.
    remove runs from the dialog, so the row that answered `X` is never deleted inside its own handler.
    The worker reads the file at the next start, and the screen says so. The card check: start once,
    then turn a relay off and look at `config.json` over FTP and at the log line on the next start.
-3. **The curator list on Settings**: the same, plus the name from the profiles when there is one, and
-   `Reset the curators`.
+3. **The curator list on Settings. DONE (2026-12-13).** The Curators tab holds one row for each
+   curator: `A` on or off, `X` removes it after a question, like a relay row. The row shows the kind 0
+   name with the start of the npub in small grey text under it (`npub1tn2lsp...chmc3`), and the npub
+   alone when the library has no profile for it. The names come from the profiles of the library that
+   is in memory, which `LibraryActivity::openSettings()` hands to the screen, so no parse of the
+   library file happens; a name that is found is written into the curator entry, so the next save keeps
+   it. The count on General is built when that tab opens, so it is always current. The card check: a
+   name on the Curators tab, `A` turning a curator off, and `Curators  4, 3 on` on General.
 4. **Outbox**: the kind `10002` step, the cache, the cap and the log lines. Check: a curator whose
    notes are not on the seeds shows up after the step; the log names the relay that answered.
 5. **Unresponsive relays**: `connectTimeoutMs`, `core/relay_health` with its test, the skip in the
@@ -230,7 +236,8 @@ Found on the console on 2026-12-13, in the order the work should take:
    the screen asks, so the screen now asks again for up to five frames, as the Home shelves do. Fixed
    with milestone 2; the console check is a fresh open with no button pressed.
 2. **The tabs (2b).** Done: the screen is tabbed, so the curator rows have a place of their own.
-3. **The curator rows (3).** The same pattern as the relay rows, so it is quick after 2b.
+3. **The curator rows (3).** Done: the same pattern as the relay rows, with the kind 0 name over the
+   npub.
 4. **The outbox step (4).** The first milestone that changes what the app fetches, and the one that
    finds notes the five seeds never had.
 5. **The relay health (5),** then typing (6).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -16,11 +17,13 @@ namespace moviearchive {
 // the two lists never draw at once. Home opens this screen with Y.
 //
 // The screen reads and writes `config.json` itself; the library worker reads the
-// same file at the next start. The curator rows come at the next milestone
-// (`nostr.md`).
+// same file at the next start. A curator row shows the kind 0 name when the
+// library in memory has it, and the start of the npub when it does not.
 class SettingsActivity : public brls::Activity {
 public:
-    SettingsActivity() = default;
+    // `profiles` is pubkey to kind 0 content, from the library that is already
+    // loaded, so this screen needs no parse of the library file.
+    explicit SettingsActivity(std::map<std::string, std::string> profiles = {});
     ~SettingsActivity() override;
 
     brls::View* createContentView() override;
@@ -36,12 +39,20 @@ private:
     brls::View* createCuratorsTab();
     brls::View* createRelaysTab();
 
-    // Makes the relay rows again after a change. The frame deletes the old
+    // Makes the rows of a list again after a change. The frame deletes the old
     // content, so the old rows go with it.
     void fillRelayRows(size_t focusIndex);
+    void fillCuratorRows(size_t focusIndex);
+
     void toggleRelay(size_t index, Row* row);
     void askRemoveRelay(size_t index);
     void removeRelay(size_t index);
+
+    void toggleCurator(size_t index, Row* row);
+    void askRemoveCurator(size_t index);
+    void removeCurator(size_t index);
+    // The kind 0 name of a curator, empty when the library does not know it.
+    std::string curatorName(const std::string& npub);
     void resetLists();
     void reloadFromCard();
     void save();
@@ -65,11 +76,17 @@ private:
 
     // The views of the open tab only. brls::TabFrame deletes the others.
     brls::ScrollingFrame* relayScroll_ = nullptr;
+    brls::ScrollingFrame* curatorScroll_ = nullptr;
     brls::Label* countRelays_ = nullptr;
     brls::Label* countCurators_ = nullptr;
     std::vector<brls::Box*> rows_;
 
     int activeTab_ = 0;  // 0 General, 1 Curators, 2 Relays
+    // pubkey to kind 0 content, from the library in memory.
+    std::map<std::string, std::string> profiles_;
+    // npub to name, so a profile is read once.
+    std::map<std::string, std::string> names_;
+
     // False once this screen is gone: a pending focus try must not touch it.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

@@ -360,7 +360,12 @@ brls::View* LibraryActivity::createContentView()
 
 void LibraryActivity::openSettings()
 {
-    brls::Application::pushActivity(new SettingsActivity());
+    // The curator names come from the profiles that are in memory already, so the
+    // screen needs no parse of the library file.
+    std::map<std::string, std::string> profiles;
+    if (state_ != nullptr && state_->library != nullptr)
+        profiles = state_->library->profiles;
+    brls::Application::pushActivity(new SettingsActivity(std::move(profiles)));
 }
 
 void LibraryActivity::createHomeView(brls::Box* root)
