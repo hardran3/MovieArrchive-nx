@@ -1,6 +1,84 @@
-# Movie Archive: Switch homebrew port plan
+# Movie Archive: Switch homebrew port
 
-## 1. What the TypeScript app does today
+A port of the TypeScript movie library in `movie-archive/` to Switch homebrew: borealis for the screens, mpv on deko3d for the picture, and our own nostr client for the notes. Sections 1 to 3 are the state and the open work. The rest says how the code got this way and why, so the next change does not undo a fix.
+
+## 1. Where we are
+
+The app runs on the console. A start lands on Home, `X` opens All Movies, `A` opens the detail
+screen, and `A` again plays the film in hardware decode with sound. A YouTube note plays too.
+
+Every section below says what was checked on the console and what was not. Two things wait for a
+console run: the red failure box is built but not seen, and no run has shown a saved place open the
+picture at the saved second.
+
+The files under `sdmc:/switch/MovieArchive/`:
+
+| file | what it holds |
+|---|---|
+| `library.json` | the notes from the relays, a cache that a refresh rewrites |
+| `state.json` | the place in each film, the seen marks and the stars |
+| `covers/`, `covers/small/` | the cover pictures and their small copies |
+| `moviearchive.log` | the log of the last run, rotated to `.old` at 512 KB |
+| `boot.txt` | written first at start, so a crash before the log is visible |
+| `offline` | an empty file that stops every network call |
+
+Every step is committed on `main`; nothing is pushed.
+
+## 2. What next
+
+In the order a viewer feels it. Each line says why and the first step.
+
+1. **A failure on the screen.** Done in `137b89f`: `core/notice` keeps one line for a save, a
+   refresh and a cover, and Home shows it in a red box. Not seen on a console yet. First step: start
+   with the `offline` file on the card and read the lower right corner.
+2. **Search in All Movies.** There is no search box in `ui/` or `activity/`. The borealis copy has
+   `edit_text_dialog.hpp`, a text box on the screen, and the app does not use it yet. The filter
+   belongs in `LibraryFilter`, so `filterAndSort()` keeps one path and the host test can check it.
+   First step: add the word to the filter, then a header button that opens the text box.
+3. **A provable update.** The only build mark today is one log line, `start: MovieArchive 0.1 build
+   <date> <time>`, so "which build is on the card" needs FTP and a read of the log. First step: draw
+   the same stamp small on the Home corner, and add a script that copies the `.nro`, asks the card for
+   its size and prints the sha256 of both copies.
+4. **Tests for the failure paths.** `tests/notice_test.cpp` checks the latch, not the code that
+   raises it. First step: a host test where a cover file cannot be made, and one where no relay
+   answers, so the line comes from real code.
+5. **The cover folder.** `covers/` never shrinks, and every 6 hour change asks for covers the card
+   does not have yet. First step: count the files at start and drop the oldest ones over a cap.
+6. **The age of the cache on the screen.** `librarycache::describeAge()` exists and no screen uses
+   it. First step: show it next to the notice when the cache is older than a day, so an old library
+   is visible even when a relay answered.
+7. **The saved place on the device.** The player takes `start=` at once, but no run has shown a long
+   film open at its saved second. First step: stop a film at 20 min, close it, open it again and read
+   the time in the overlay.
+8. **Fewer writes to the card.** The player writes `state.json` every 20 s. First step: write when
+   the place moved 30 s or more, and always on pause and on close.
+
+Items 2 and 3 are the next two.
+
+## 3. How to build, test and install
+
+Build: `cd switch && ./build.sh`. It runs CMake in the `devkitpro/devkita64` container, applies the
+two borealis patches, and writes `switch/build_switch/MovieArchive.nro`.
+
+Tests: `cd switch && ./tests/run_tests.sh`. A host build of `src/core` and the pure parsers: the
+parser against captured notes, the library cache, the watch state, YouTube, the home shelves, and
+the notice. A new source file must be added to the link line by hand, because CMake only globs
+`src/*.cpp`.
+
+Install: the console runs its own FTP server. This copies the file in about 3 s:
+
+```
+curl -T build_switch/MovieArchive.nro "ftp://<ip>:5000/sdmc%3A/switch/MovieArchive/MovieArchive.nro"
+```
+
+`nxlink` and netloader stop at 13,343,351 bytes, so a 27 MB `.nro` never lands that way and the old
+build keeps running.
+
+What to read: `sdmc:/switch/MovieArchive/moviearchive.log` over FTP. The build stamp, `cache: ...`,
+`watch: ...`, the notice reasons and `CRASH` are the lines that matter. `--args -v` adds the borealis
+debug view (FPS and log on the screen).
+
+## 4. What the TypeScript app does today
 
 Source: `movie-archive/` (React 19 + Vite + Tailwind, 2227 lines of app code).
 
@@ -17,7 +95,7 @@ Source: `movie-archive/` (React 19 + Vite + Tailwind, 2227 lines of app code).
 
 Read this plan together with the source. The port keeps the logic and the look, not the code.
 
-## 2. What changes on a Switch
+## 5. What changes on a Switch
 
 | Web thing | Switch replacement |
 |---|---|
@@ -34,7 +112,7 @@ Read this plan together with the source. The port keeps the logic and the look, 
 
 Known limit: the Switch panel is 720p and the SoC is a 2015 Tegra X1. Hardware decode covers H.264/HEVC/VP8/VP9/MPEG2 up to 4K. archive.org `.mp4` derivatives (640×480 or 720p H.264) are well inside that.
 
-## 3. Stack (verified on this machine)
+## 6. The stack (checked on this machine)
 
 - Language: C++17, exceptions and RTTI on (borealis needs them).
 - Build: CMake 3.31 + `devkitA64` gcc, inside the official `docker.io/devkitpro/devkita64` image (2.0 GB). Output `MovieArchive.nro`. Run `switch/build.sh`.
@@ -45,7 +123,7 @@ Known limit: the Switch panel is 720p and the SoC is a 2015 Tegra X1. Hardware d
 - JSON: `switch-jansson`. Images: `switch-libjpeg-turbo`, `switch-libpng`, `switch-libwebp`.
 - Storage: `sdmc:/switch/MovieArchive/` (`config.json`, `movies.json`, `profiles.json`, `covers/`).
 
-## 4. Layout
+## 7. Layout
 
 ```
 switch/
@@ -64,7 +142,7 @@ switch/
 
 Rule: `core/` never includes libnx, borealis or curl. It compiles on the host, so the parsing rules get tested on this Linux machine, not only on the Switch.
 
-## 5. Milestones
+## 8. Milestones and their state
 
 **M0 Toolchain and skeleton. DONE.** devkitPro in a container, borealis cloned, `switch/build.sh` produces `MovieArchive.nro` (7.8 MB, icon and romfs included).
 
@@ -106,7 +184,7 @@ Still open (M2b): title search with the on-screen keyboard, `movies.json` on the
 
 **Optional.** Cover thumbnail cache with a size cap, resume position per movie, FPS/stats overlay.
 
-## 6. Decisions to settle
+## 9. Decisions
 
 **D1 Sign-in.** A Switch has no browser extension. Options:
 1. Read-only, no likes or zaps (simplest, safest). Zaps open the invoice QR read-only… which needs a signer too. So: read-only means no zaps either.
@@ -118,16 +196,9 @@ Still open (M2b): title search with the on-screen keyboard, `movies.json` on the
 
 **D3 Renderer. Decided: OpenGL.** Settled by the toolchain, not by taste: the stock `switch-libmpv` has only `render.h` and `render_gl.h`, so mpv can draw through OpenGL only. Borealis therefore runs its OpenGL/GLFW backend and mpv uses `MPV_RENDER_API_TYPE_OPENGL`. A deko3d mpv path needs averne's patched mpv build (what Switchfin/NXMP ship), which is extra work with no gain for 480p-720p archive.org files. Recommendation: OpenGL. Keep in mind Switchfin has a `MPV_SW_RENDER` mode as a last-resort fallback.
 
-## 6a. M3 player (in progress)
+## 10. Hardware decode: deko3d (2026-12-12)
 
-- Graphics path: PLATFORM_SWITCH with `USE_DEKO3D=OFF` builds borealis with `lib/platforms/glfw/glfw_video.cpp` and nanovg for OpenGL 3 (`glad` + `glfwGetProcAddress`). There is a real GL context, so `mpv/render_gl.h` works.
-- `media/mpv_player`: mpv handle (`vo=libmpv`, `hwdec=auto-safe`, `ao=null`, `msg-level=all=warn`), OpenGL render context made on the first `render()` call (GL context is current inside a view's `draw`), 1280x720 FBO + texture, FBO/viewport saved and restored around `mpv_render_context_render`.
-- `activity/player_activity`: full screen `VideoView` (letterboxed `nvgImagePattern` over the mpv texture) plus a top bar with title, time and decode mode. A play/pause, Left/Right 10 s, LB/RB 60 s, B back.
-- `MovieTile` stores its `Movie` and opens the player on A. YouTube notes open a dialog instead (they are not playable here).
-- `switch-libmpv` 0.39.0 has **no audio output** (only "Null audio output"), so sound is off. Audio needs a custom mpv build with a libnx audren AO, or a separate decoder path.
-- The Switch ffmpeg in devkitPro is built without TLS: "https protocol not found, recompile FFmpeg with openssl...". mpv therefore failed all `https://` links with `end of file (reason 4)`. Fix: `media/curl_stream` registers the `mahttps://` protocol through `mpv_stream_cb_add_ro`, and reads with libcurl (`CURLOPT_CAINFO romfs:/cacert.pem`, seek by `CURLOPT_RESUME_FROM_LARGE`). `MpvPlayer::start` rewrites `https://` to `mahttps://`.
-
-## 6c. Hardware decode decision (2026-12-12)
+Status: built and seen on the console. The player uses it, and the sound plays.
 
 SwitchWave (`github.com/averne/SwitchWave`) is the reference. Its `mpv.conf` uses `hwdec=nvtegra`, and the nvtegra hwdec driver lives in `video/out/hwdec/hwdec_deko3d.c` of averne's mpv fork. It is a **deko3d** interop driver, so hardware decode needs mpv's deko3d renderer. The stock Switch libmpv has no nvtegra hwdec and no audio output at all.
 
@@ -146,16 +217,22 @@ Decision: go to deko3d. Pieces:
    **Deploy note:** nxlink/netloader stops at 13,343,351 bytes (48%), so a 27 MB `.nro` never installs and the old build keeps running. Use the Switch's FTP server instead: `curl -T build_switch/MovieArchive.nro "ftp://192.168.0.78:5000/sdmc%3A/switch/MovieArchive.nro"` (anonymous, ~3 s, verified by listing the directory).
 4. deko3d API notes: this deko3d has **no** `dkFenceInitialize` (zero-init `DkFence` is enough), `DkImage` has no size accessors, and borealis has no `Application::getVideoContext()` (use `getPlatform()->getVideoContext()`). Framebuffer size comes from `appletGetDefaultDisplayResolution`. A focused borealis view paints `brls/highlight/background` over itself, so any full screen view that must show something drawn outside nanovg needs `setHideHighlight(true)`.
 
-## 6d. Local library cache (2026-12-12)
+## 11. The player: the video path
 
-Nostr cost per start: 5 relays, about 1,300 notes, then social batches (about 60 s).
+Status: the player in the build is the deko3d one (section 10), and it plays picture and sound on the
+console. The paragraphs below are the first try, the OpenGL player, which `-DMA_NO_PLAYER` leaves
+out. They stay because the curl stream and the `mahttps://` protocol in them are still in use.
 
-* `core/library_cache.{hpp,cpp}`: `Snapshot {movies, profiles, savedAt, newestNote}` in `sdmc:/switch/MovieArchive/library.json`, written to `.tmp` then renamed. `merge()` adds what the new fetch does not have (new copy wins on the same id), sorts newest first, and keeps the newest `created_at`. `describeAge()` prints "5 min ago" and so on. `load()` refuses a broken file, so the app falls back to the network.
-* `LibraryActivity`: `loadCachedLibrary()` fills the grid before the worker starts. The worker asks the relays only for notes newer than `newestNote`; a full fetch happens when the cache is older than 7 days (`kFullRefreshSeconds`). After the library fetch and again after the social fetch it saves. Logs: `cache: loaded N movies, saved X, newest note Y`, `library: new notes only, cache saved X, asking since N`, `cache: saved N movies ...`.
-* Offline switch: if `sdmc:/switch/MovieArchive/offline` exists, no worker starts at all (no sockets), grid from cache only.
-* Host test `tests/library_cache_test.cpp`: round trip, merge, newest copy wins, age text, broken file. Run with `./tests/run_tests.sh`.
+- Graphics path: PLATFORM_SWITCH with `USE_DEKO3D=OFF` builds borealis with `lib/platforms/glfw/glfw_video.cpp` and nanovg for OpenGL 3 (`glad` + `glfwGetProcAddress`). There is a real GL context, so `mpv/render_gl.h` works.
+- `media/mpv_player`: mpv handle (`vo=libmpv`, `hwdec=auto-safe`, `ao=null`, `msg-level=all=warn`), OpenGL render context made on the first `render()` call (GL context is current inside a view's `draw`), 1280x720 FBO + texture, FBO/viewport saved and restored around `mpv_render_context_render`.
+- `activity/player_activity`: full screen `VideoView` (letterboxed `nvgImagePattern` over the mpv texture) plus a top bar with title, time and decode mode. A play/pause, Left/Right 10 s, LB/RB 60 s, B back.
+- `MovieTile` stores its `Movie` and opens the player on A. YouTube notes open a dialog instead (they are not playable here).
+- `switch-libmpv` 0.39.0 has **no audio output** (only "Null audio output"), so sound is off. Audio needs a custom mpv build with a libnx audren AO, or a separate decoder path.
+- The Switch ffmpeg in devkitPro is built without TLS: "https protocol not found, recompile FFmpeg with openssl...". mpv therefore failed all `https://` links with `end of file (reason 4)`. Fix: `media/curl_stream` registers the `mahttps://` protocol through `mpv_stream_cb_add_ro`, and reads with libcurl (`CURLOPT_CAINFO romfs:/cacert.pem`, seek by `CURLOPT_RESUME_FROM_LARGE`). `MpvPlayer::start` rewrites `https://` to `mahttps://`.
 
-## 6e. Player controls and overlay (plan, 2026-12-12)
+## 12. The player overlay (2026-12-12)
+
+Status: built (`c94c25d` adds the any-input show). The steps below are the record of the work.
 
 Goal: a bottom overlay with poster, title, progress bar and time; hints under it; it hides after a timeout; touch controls in handheld mode.
 
@@ -213,22 +290,214 @@ Goal: a bottom overlay with poster, title, progress bar and time; hints under it
 * Touch gestures on the root may fight the focus system; test on the console in handheld mode.
 * The poster comes from the cover cache, so it is usually already on the SD card from the grid.
 
-## 6f. Changes inside our copy of borealis (2026-12-12)
+## 13. Watch state, resume and favorites (2026-12-12)
 
-`switch/library/borealis` is a normal part of the tree, not a submodule we pull. If it is ever updated, these six changes must go back in. Items 1 to 4 are for the cover grid, 5 and 6 for the picture upload.
+Status: built and seen on the console. `state.json` now lands on the card (`32e9f89`).
 
-1. `library/lib/views/recycler.cpp`, `RecyclerFrame::selectRowAt()`: the selected row is put at the top edge. The old code scrolled it to the middle of the frame (`offset -= getHeight() / 2`), which showed only half a row below it. Now `offset -= cacheFramesData[count - 1].height`.
-2. `library/include/borealis/views/scrolling_frame.hpp` and `library/lib/views/scrolling_frame.cpp`: new `ScrollAnchor` setting (`CENTER` or `TOP`; default `CENTER`) with `setScrollAnchor()`. `updateScrolling()` uses `localY` instead of the middle of the frame when the anchor is `TOP`. The recycler constructor sets `ScrollAnchor::TOP`. This is the part that really moves the row: `ScrollingFrame::updateScrolling()` runs on every focus change and `selectRowAt()` alone was not enough.
-3. `library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus()`: the frame only keeps the rows in view in memory, so UP from the top row had no cell to focus and borealis sent the focus to the header. Now, when the next row is not in memory, the frame scrolls it in with `selectRowAt()` and then focuses it. DOWN past the last loaded row uses the same path.
-4. Same function: a row change keeps the same column. The old code used `getDefaultFocus()`, which is the first tile. The column logic must only run when the focus is on a *child* of the row (a grid tile); a list cell (the genre and sort lists use the same recycler) takes the focus itself, and picking one of its children left a view that cannot take focus, which froze those lists on the first item. Guard: `focus != currentView && focus->getParent() == currentView`.
+Three small features share one store, and a new detail screen holds their buttons. Nothing here touches `library.json`: that file is a cache of the relays and is rewritten on every refresh, so watch state must live in its own file.
 
-5. `library/include/borealis/extern/nanovg/dk_renderer.hpp`, `library/lib/extern/nanovg/deko3d/dk_renderer.cpp` and `library/include/borealis/extern/nanovg/nanovg_dk.h`: new `DkRenderer::BeginUploadBatch()` / `EndUploadBatch()`, given to the app as `nvgBeginUploadBatchDk()` / `nvgEndUploadBatchDk()`. Before, every picture made its own command list and then waited for the graphics chip (`waitIdle`), which took 16 to 30 ms per picture. Inside a batch all the copies go into one command list. `src/media/cover_texture.cpp` uses it for the grid covers. `UploadBatch` (in `dk_renderer.cpp`) keeps the command memory and the scratch memory of the pixels alive until the chip is done with them.
+### Store
 
-6. Same three files: the batch does not wait. `EndUploadBatch()` submits the copies, signals a `DkFence` of the batch and returns; the copies are on the drawing queue, so every later draw already sees the finished pictures. `CollectUploadBatches()` (called once for each frame in `DkRenderer::Flush`) frees a batch once its fence says the chip is done, and waits for all of them if more than four are open. `DeleteTexture()` waits for open batches first, because a picture on its way to the chip must not lose its memory. `dk::Fence::wait(0)` is the non-blocking test; `waitTimeout` does not exist in this deko3d version.
+- File: `sdmc:/switch/MovieArchive/state.json`. Small: one record per movie that was played or starred.
+- Write: `.tmp` then rename, same as `library_cache.cpp`. The card can lose power mid write.
+- One record: `{ key, positionSeconds, durationSeconds, watched, favorite, updatedAt }`.
+- Key for the record: the YouTube id when the note has one, else the video link, else the note id. A reposted note keeps the same progress. The note id alone would lose it.
+- Load once at start into memory; save when a value changes, at most every 20 s during playback, and at once when the player closes.
+- One rule, `watchstate::canResume()`: a record is resumable when it is not seen, its `position` is above 0 s, and it is not past `kWatchedFraction` (90%) of the length. There is no minimum. The Continue shelf, the `Watching` badge and the detail screen all ask it, so a film in Continue always offers `Continue at <place>`.
 
-Device check: the selected row stays at the top, UP and DOWN keep the column and stay in the grid, and the genre and sort lists move again.
+### Resume (feature 2)
 
-## 6g. Grid scroll: covers (2026-12-12)
+- `A` on the detail screen plays from the saved time: the button reads `Continue at 12:34`. mpv takes the time with a `start=` option, so there is no seek after the load.
+- `X` reads `Start over` and is only there when a saved time exists. It clears the saved time and plays from 0.
+- No stick presses anywhere. Controls live on the detail screen only.
+- Position is read from `MpvPlayer::position()` and `duration()`, which the overlay already reads every frame.
+
+### Watched (feature 1)
+
+- A movie counts as watched when playback reaches `kWatchedFraction` of the length, or when mpv ends. The record gets `watched = true` and the position is cleared. The player and `canResume()` read the same constant, so the seen mark and the resume cut are one number.
+- The tile shows a small tick in its corner, and the same `state.json` tells the row which covers have one.
+- A new sort choice `Unwatched first` puts watched movies at the end. Same list code as the other sorts.
+
+### Favorites (feature 3)
+
+- `Y` on the detail screen toggles the star, and the tile shows it. No stick presses.
+- A header button `Favorites: Off/On` (touch and `L` button) filters the grid to starred movies. It works together with genre and sort.
+- The filter lives in `LibraryFilter`, so `filterAndSort()` keeps one code path and the host test can check it.
+
+### Detail screen with a check and a preload (feature 4)
+
+`A` on a cover now opens a detail screen instead of the player. It answers "can this play, and do I want options?" before a single frame is shown, and it holds the buttons that used to be stick presses.
+
+Contents: the cover, the title, the year, the curator, the genres, the likes and zaps, and a status line. Under it, the buttons:
+
+- `A` — `Play`, or `Continue at 12:34` when there is a saved time.
+- `X` — `Start over`, only shown when there is a saved time.
+- `Y` — `Add to favorites` / `Remove from favorites`.
+- `B` — back to the library.
+
+While the screen is open a worker checks the link:
+
+- A YouTube note: run the same resolve the player uses, then ask the media link for its first 64 KB with a closed range. A 200 or 206 means the video is there.
+- A direct link: only the 64 KB range request.
+- The status line says `Checking the link`, then `Ready` with the quality (`720p`), or the reason: `YouTube: Sign in to confirm your age`, `The server did not answer`, `No picture this console can decode`.
+- When it fails, `A` still works: it retries. `B` always returns to the grid.
+- The checked link is kept for the player, so `A` skips the resolve: that is about 3 s saved on the first note. If the link is older than 30 s when `A` is pressed, the player resolves again.
+- The check stops when the screen closes. Nothing is left running behind the grid.
+
+After `A` the player still shows a short loading view until the first frame, with the same text style. That is the only place a failure can still appear, and it shows the reason with `B: back`.
+
+This is the first milestone, because the other milestones put their text and their buttons here.
+
+### Milestones
+
+Each milestone builds and can be checked on the device alone. Commit per milestone.
+
+1. Detail screen: new `activity/detail_activity.{hpp,cpp}`; `A` on a tile opens it. Play, back, and the cover, title and info. No check yet. The player keeps its short loading view.
+2. `core/watch_state.{hpp,cpp}`: record struct, load, save, lookup, update. Host test for the file format, a broken file and a missing file. Mirror the cache test.
+3. Check and preload on the detail screen: the worker, the status line, and the kept link for the player. This is the milestone that makes `A` start fast.
+4. Resume: `Continue at`, `Start over`, `start=` in the player, save every 20 s and on close.
+5. Watched: mark at 90% and at the end, `Seen` and `Watching` on the tile, `Unwatched first` sort. Done.
+   A film also counts as seen when mpv ends it, even below 90%: the player checks the end first and saves the length as the place.
+6. Favorites: `Y` on the detail screen, star on the tile, header filter button. Done.
+
+All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switch the `L` shoulder is `brls::BUTTON_LB`.
+
+### Risks
+
+- A press of `A` now costs two presses to start a film. That is the price of the options, and the check makes the second press start faster.
+- The check spends a little data even when the screen is closed again: the resolve plus 64 KB. That is a fair price and it is capped.
+- The checked link can expire. It is used only when it is under 30 s old; else the player resolves again.
+- A note that is reposted with a new link keeps no progress, by design of the key.
+- Writes: at most one small file write per 20 s of playback, and one per close. The video data still never touches the card.
+- `state.json` grows with use. Cap it at the 500 newest records; beyond that is not useful. A starred film is never dropped by the cap: the star is the viewer's choice, so the cap falls on the records that only hold a place.
+- The playback clock is not available before the file is loaded. The resume value is read from the store, not from mpv, so this is no problem.
+- The loading view must not hide the video of a movie that opens at once. It is removed on the first frame, and mpv writes that frame under the UI.
+
+### One rule for "in progress" (2026-12-12)
+
+The shelf took any place above 0 s and the detail screen needed 30 s, so a film stopped at 16 s showed in Continue and offered only `Play`. `watchstate::canResume()` now holds the rule for both, and `resumePosition()` is `canResume() ? position : 0`. `home_sections.cpp` uses it for the shelf, so the two can never disagree again.
+
+### Review of the one rule (2026-12-12)
+
+- The `Watching` badge had its own test, `position > 0`. A film at 97% showed the badge and was not on the shelf, and its detail screen said `Play`. It asks `canResume()` now.
+- The seen mark was 90% in the player and 95% in the rule. `kWatchedFraction` is the one number: the player marks the film seen at it, and `canResume()` refuses a place past it.
+- `canResume()` is one expression, and `continueList()` returns early when the store is empty.
+- Checked every screen: the detail screen asks `resumePosition()`, the player only writes the record, and the covers only read the badge. `watch_state` holds the rule for all of them.
+
+## 14. The library cache on the card (2026-12-12)
+
+Nostr cost per start: 5 relays, about 1,300 notes, then social batches (about 60 s).
+
+* `core/library_cache.{hpp,cpp}`: `Snapshot {movies, profiles, savedAt, newestNote}` in `sdmc:/switch/MovieArchive/library.json`, written to `.tmp` then renamed. `merge()` adds what the new fetch does not have (new copy wins on the same id), sorts newest first, and keeps the newest `created_at`. `describeAge()` prints "5 min ago" and so on. `load()` refuses a broken file, so the app falls back to the network.
+* `LibraryActivity`: `loadCachedLibrary()` fills the grid before the worker starts. The worker asks the relays only for notes newer than `newestNote`; a full fetch happens when the cache is older than 7 days (`kFullRefreshSeconds`). After the library fetch and again after the social fetch it saves. Logs: `cache: loaded N movies, saved X, newest note Y`, `library: new notes only, cache saved X, asking since N`, `cache: saved N movies ...`.
+* Offline switch: if `sdmc:/switch/MovieArchive/offline` exists, no worker starts at all (no sockets), grid from cache only.
+* Host test `tests/library_cache_test.cpp`: round trip, merge, newest copy wins, age text, broken file. Run with `./tests/run_tests.sh`.
+
+## 15. Files on the card: one write (2026-12-12)
+
+Every file this app writes goes through one place, `core/safe_write.{hpp,cpp}`: `writeText()` for
+text, `replaceWith()` for a file that is already there. The card refuses a rename onto a file that is
+there, and that one fact broke the places, the cache and the covers in three different ways. The two
+paragraphs below are the record of it; the rule itself is in the code, once. `core/notice` shows a
+failure on the screen (section 16).
+
+### The state file could not be replaced (2026-12-12)
+
+`state.json` held one old record and never changed, so every place was lost on a restart. The cause was the write: `watch_state::save()` wrote `state.json.tmp` and called `rename()` onto the file that was already there. The console's file service refuses that (`fsdev_rename` calls `fsFsRenameFile` and maps the failure to `EEXIST`), and the code only wrote a `remove` of the temp file, so the save failed in silence. The first save of the day worked because `state.json` did not exist yet.
+
+`save()` now removes the old file before the rename, and writes the file straight if the rename is still refused. A failed save is no longer silent: `watchstate::lastSaveError()` says what went wrong, and the player and the detail screen log `watch: the state file did not save (...)`. `tests/watch_state_test.cpp` checks that a second save over an existing file keeps the new place.
+
+### One write for every file (2026-12-12, after the state file)
+
+The same write was in two more places, and one of them mattered just as much:
+
+- `library_cache::save()` (the `library.json` that grows with every new film) did remove the old file first, but if the rename was refused after that, it deleted the temp file and returned false: `library.json` was gone and the new list never landed. The caller did log `cache: cannot write`, so it was not silent, but a refresh could lose the cache.
+- `cover_cache.cpp` renamed its `.part` file onto the cover without removing the cover that was there. A cover that had to be fetched again (an empty or cut file) was never replaced, and the `.part` was thrown away.
+
+`core/safe_write.{hpp,cpp}` now holds the one write: `writeText()` puts the text in `<path>.tmp`, calls `replaceWith()`, and writes the file straight if the rename is still refused; a failure says why. `replaceWith()` is the one rule for a file that is already there: a plain rename first, then the old file removed and the rename again. `watch_state::save()` and `library_cache::save()` call `writeText()`, so the two cannot drift apart. `cover_cache` and `covertexture::writeSmall()` call `replaceWith()` and `writeText()`. A cover that cannot take the place of the old one is thrown away and fetched again on a later start: a cover is a cache, so it does not need the copy step that the other code has. `tests/library_cache_test.cpp` checks that a second save over an existing file keeps the new list.
+
+The small cover copies were the last direct write: `covertexture::writeSmall()` wrote `covers/small/<name>.jpg` with a plain `fopen`, so a write that stopped halfway left a small file the app then found and used. It calls `safewrite::writeText()` now, so a cut write leaves the old small copy in place.
+
+## 16. What failed goes on the screen (2026-12-12)
+
+The log is on the card, not on the screen, so a save that failed for days was invisible. `core/notice.{hpp,cpp}` keeps one short line for each kind of work that can fail: the places (`watchstate::flush()`), the library file (`librarycache::save()`), the refresh (`runWorker`, when no relay answered, a count that `fetchLibrary` now gives) and the covers (`CoverCache`). A line stays until the same kind of work works again, so a failure is not lost between two frames, and the log keeps the reason. Home shows the line in a small red box in the lower right, next to the hints and over the covers: it takes no room and no focus, and `tickHints()` copies the words in each tick. `tests/notice_test.cpp` checks the line, the second failure and the clear.
+
+A small copy that is already bad is not kept either: `decode()` reads it, sees that libjpeg cannot read it, and makes a new one from the big cover.
+
+Still open: only Home draws the box. The player and All Movies show nothing, and `core/notice` is the only place the words live.
+
+## 17. The Home screen with sections (2026-12-12)
+
+The app starts on a **Home** screen of one-row shelves. It has no header. The current grid becomes the **All Movies** screen, which keeps the genre, sort and favorites controls. A cover still opens the detail screen, and `A` there still plays.
+
+### The shelves, top to bottom
+
+1. **Continue watching** — always the first shelf, above Favorites. Every film that is not seen and has a saved place of 1 s or more, newest place first, 10 covers. There is no minimum: the point of the shelf is to take the viewer back to the film they stopped, even if it is one film, and even if it stopped early.
+2. **Favorites** — the starred films, the newest star first, 10 covers. A star whose note has left the library is skipped, and with no star the shelf is not there.
+3. **Newest** — the 10 newest notes by `createdAt`, newest first.
+4. **Top rated** — only films with more than 0 likes or more than 0 zaps take part. The top 25% of the films with likes, joined with the top 25% of the films with zaps, without doubles, shuffled, 10 covers. The row is not topped up and it is not filled from below: a small join gives a short row, and a film with no like and no zap never shows.
+5. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
+
+A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress and nothing is starred. Ten shelves at most. Three shelves show at once; the rest is a scroll.
+
+### The screen has no header
+
+- The first shelf starts at the top of the screen, with 10 points of air above its title.
+- No title bar, no movie count, no Genre, Sort or Favorites pills. Those stay on All Movies.
+- The loading and error text floats: `Loading from the relays` in the middle of the screen, over the covers, until the first shelf is ready. Then it goes away.
+- Control hints float above the covers in the lower left corner: a small dark box with `A Open`, `X All Movies`. They are not focusable and they draw over the tiles, so they take no room from the shelves. The box is 28 points high, 12 points from the left and bottom edges, and it fades out 5 s after the last button press, like the player overlay.
+- All Movies keeps its own header, since that is where the controls live.
+
+### Sizes: 10 covers and 3 shelves on a 720 point screen
+
+- 10 tiles per shelf, one row, no wrap. Each tile is 128 points wide, the cover 116x174 (the same 2:3 shape).
+- Under a cover there is one line: the title, 13 points. The year, likes and zaps lines are not drawn on Home. They stay on All Movies, where the covers are bigger.
+- A shelf is 228 points: title 28, cover 174, title line 20, air 6. Three shelves take 684 of the 720 points, so three shelves and a hint of the fourth show at once.
+- The badges stay: YouTube, `Seen`, `Watching`, the gold star. They are made smaller for Home (10 point text, 3 point padding).
+- `MovieTile` gets a compact mode for Home: no meta and stats lines, smaller badges. `movie_grid.hpp` gets the Home sizes next to the All Movies sizes.
+
+### The six hour change
+
+- One number decides the shuffle: `bucket = floor(unixNow / 21600)`. It changes at 00:00, 06:00, 12:00 and 18:00.
+- The picker is a plain function: `buildHomeSections(movies, watchStore, bucket)`. The same library and the same bucket always give the same shelves, so a refresh after playback does not move the random shelves; only the Continue shelf changes.
+- The bucket is read when the screen is built and on `onResume` (back from the player or from All Movies). No timer: a shelf changes under your finger only if the bucket rolls over while you are away.
+- The shuffle is a small own generator (xorshift on the bucket), so it is easy to test and it writes nothing to the card.
+
+### Rows built from the watch state
+
+- The Continue shelf needs a note for each record: map `keyFor(movie)` to the note, skip a record whose film left the library, and skip `watched` ones.
+- A repost (two notes, one video) is shown once per shelf: a shelf keeps one note per key.
+- Nothing on Home is filtered by genre, sort or favorites. Those stay on All Movies, where they already work.
+
+### Screens and buttons
+
+- New `activity/home_activity.{hpp,cpp}` starts first. `main.cpp` pushes it instead of `LibraryActivity`.
+- New `core/home_sections.{hpp,cpp}` holds the picker and the shelf struct, so the host test can check it without the UI.
+- New `ui/home_grid.{hpp,cpp}`: one `RecyclerCell` per shelf (a title and a row of up to 10 compact `MovieTile`s), on the same `RecyclerFrame`. `getNextFocus` keeps left and right inside the shelf; up and down go to the shelf above or below.
+- `X`, and the floating `X All Movies` hint, push `LibraryActivity`. `B` there goes back to Home, which is the screen below it on the stack.
+- Home shows the detail screen on `A`, as the grid does now. After a film, `B` in the player lands on Home.
+
+### Milestones
+
+1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one. Done. Likes and zaps often point at the same films, so the top quarter can be a small set; the row is then topped up with the next best, so it is never short.
+2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers. Done: `MovieTile(true)` is the compact tile and `ui/home_grid.{hpp,cpp}` holds `HomeShelfCell` and `HomeDataSource`, on a `RecyclerFrame` with 10 tiles a shelf. A shelf is 232 points (28 title + 174 cover + 20 title line + 10 air), so three fit on 720. Left and right stay inside a shelf; up and down go to the next shelf. The screens are wired in milestone 3, so this is not on the device yet.
+3. Home first, All Movies behind it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home. Done, with one change: Home and All Movies are the two modes of `LibraryActivity` and not two activities, because one mode switch keeps the loaded library. A second activity would fetch the 500 notes again on every `X`. `showMode()` swaps the two views, moves the status text and the focus, and the worker is started once. The dev mode name in the log is `activity: home shelves` or `activity: all movies`.
+4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade. The shelves read the watch store and the bucket is read on every refresh. The hints fade on their own 40 ms timer, not on a draw: a view with no alpha is not drawn, so the first version, which read the pad in its draw, could never come back. The timer reads the buttons and the sticks, so any input brings the box back, mapped or not, and a return from All Movies shows it for another 5 s. A tap on the faded box only brings it back.
+5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
+
+### The costs of this screen
+
+1. **Covers are small.** 116 points wide on 1280 is about a third of the old cover. A title is one line, so a long title is cut. This is the price of 10 covers and 3 shelves; All Movies keeps the big covers.
+2. **Nine shelves means scrolling.** Three show at once. That is fine if the Continue shelf is at the top: the usual action is the top shelf and the second one.
+3. **A film can move or leave.** A top-25% pick rotates out for 6 hours, and a genre shelf shows 10 of maybe 60. All Movies is always the complete answer, and the `Likes` sort is the stable order.
+4. **Covers keep coming.** Each 6 hour change asks for covers the card has not drawn yet. They are cached in `sdmc:/switch/MovieArchive/covers`, so the cost is bandwidth, not the card. The folder never shrinks today; a later cleanup could drop the oldest files.
+5. **Reposts.** De-duplication by watch key means one video, one cover, in each shelf. The same film can still appear in two shelves (Newest and a genre), which is normal for this kind of screen.
+6. **A row with 3 films.** A short Continue shelf is not padded; it just ends, and the focus moves on to the next shelf.
+7. **Memory.** The cover store keeps up to 400 pictures at 270 px wide, which is more than a 116 point cover needs. After Home is in, the texture width can drop to 200 if the device shows a gain; it is a one line change.
+8. **No search.** Home has no search box and the console has no keyboard, so the genre and sort controls on All Movies stay the way to find something.
+9. **The floating hints sit over a cover.** In the lower left they cover part of the third shelf. They fade after 5 s, and they come back on a button press.
+
+## 18. Covers and the grid scroll (2026-12-12)
 
 The cover grid was jerky on a long scroll. This is where it ended up, and what is still open.
 
@@ -247,16 +516,16 @@ Cost of one cover, measured on the Switch with the logs of this work:
 1. `src/media/cover_texture.{hpp,cpp}`: one worker thread reads, decodes and cuts each cover to 2:3 at 270x405, and the draw thread only makes the picture from the ready pixels. `MovieTile` asks for its texture each frame, because `MovieGridDataSource` has no hook for a row that scrolls in.
 2. Decode with libjpeg at 1/2, 1/4 or 1/8 of the size (`scale_num` / `scale_denom`). This was the biggest win. stb is the fallback for files that are not JPEG.
 3. Small copies on the card: `covers/small/<name>.jpg`, 270x405, JPEG quality 88, about 20 KB. `CoverCache` makes one with `covertexture::ensureSmall()` right after it saves a new cover. `decode()` reads the small copy when it is there, and writes it when it is missing, so a big cover is decoded once ever. Covers already on the card got theirs on their first look.
-4. Upload batches (`6f` item 5): all ready covers travel in one command list. `pump()` gathers them first: a batch leaves when three are ready, or after 120 ms for the first one.
-5. The batch does not wait for the chip any more (`6f` item 6). Copies go on the drawing queue, so the next draw already sees them.
+4. Upload batches (see section 20, item 5): all ready covers travel in one command list. `pump()` gathers them first: a batch leaves when three are ready, or after 120 ms for the first one.
+5. The batch does not wait for the chip any more (section 20, item 6). Copies go on the drawing queue, so the next draw already sees them.
 6. Picture limit 400, and read ahead: `MovieGridDataSource::cellForRow` calls `covertexture::prefetchRow()` for the rows just before and after. Prefetched covers wait behind the covers that are on screen, at most 28 of them.
 7. A label only lays out its text again when the text changed. Row fill was 20 to 84 ms, partly text layout.
-8. Held-button repeat is a setting now (`6f` item 5, `setRepeatTiming()`): the grid uses 700 ms, then one row each 260 ms. The genre list, the sort list and the player set the normal 250 / 100.
+8. Held-button repeat is a setting now (section 20, item 5, `setRepeatTiming()`): the grid uses 700 ms, then one row each 260 ms. The genre list, the sort list and the player set the normal 250 / 100.
 9. The decode thread is made with `new` and joined on the way out. libnx has no thread detach, so `detach()` throws; and without the join the thread used the static objects of `cover_texture.cpp` after they were destroyed, which broke the app on exit (Atmosphere `2001-0106`, user break). `main` calls `covertexture::shutdown()` after the main loop.
 
 The timing logs of this work are removed again. What is left in the log: `cover: decode thread started` and `stopped`, `cover: cannot start the decode thread`, `cover: dropped old pictures, N held`, `cover: cannot make a small copy of ...`.
 
-### Possible later, if a scroll is still felt
+### If a scroll is still felt
 
 1. Hold more covers. One picture is 270 x 405 x 4 = 427 KB. 400 covers is about 171 MB. The picture memory in borealis starts at 4 MB and adds a 4 MB block when it is full, so the limit is the memory of the app (a title override has about 3 GB). 600 covers is about 256 MB and cuts the drops on a long scroll; 800 is about 340 MB. Measured drops: 93 covers dropped in a 52 second scroll with a limit of 400.
 2. Log the free memory once at the end of a scroll, so the limit is picked from a number and not a guess.
@@ -265,7 +534,10 @@ The timing logs of this work are removed again. What is left in the log: `cover:
 5. Smaller covers (216 wide = 280 KB) would let more of them stay in memory, at a cost in sharpness.
 6. `MovieTile::draw` calls `covertexture::pump()` for each tile. One call for each frame would be cleaner; it is cheap now, so this is tidying only.
 
-## 6h. YouTube playback (plan, 2026-12-12)
+## 19. YouTube playback (2026-12-12)
+
+Status: built and confirmed on the console (build 09:29): a note plays with picture and sound.
+The paragraphs keep the order of the work, because each one explains a rule in `media/curl_stream.cpp`.
 
 A note that only links a YouTube page shows a "YouTube" badge and cannot play. Goal: it plays in our player, with sound and with the same overlay.
 
@@ -381,88 +653,45 @@ Two older sentences in this section are out of date. mpv plays the sound through
 
 Done since the review: the fixed ring block (`ByteRing` in `curl_stream.cpp`: 34 MiB, allocated once when the stream opens, a trim moves an index and copies nothing) in place of the growing vector, and the height limit on the progressive picker. Still open: a host test for the stream itself.
 
-## 6i. Watch state, resume and favorites (plan, 2026-12-12)
+## 20. The copies of borealis (2026-12-12)
 
-Three small features share one store, and a new detail screen holds their buttons. Nothing here touches `library.json`: that file is a cache of the relays and is rewritten on every refresh, so watch state must live in its own file.
+`switch/library/borealis` is a normal part of the tree, not a submodule we pull. If it is ever updated, these six changes must go back in. Items 1 to 4 are for the cover grid, 5 and 6 for the picture upload.
 
-### Store
+1. `library/lib/views/recycler.cpp`, `RecyclerFrame::selectRowAt()`: the selected row is put at the top edge. The old code scrolled it to the middle of the frame (`offset -= getHeight() / 2`), which showed only half a row below it. Now `offset -= cacheFramesData[count - 1].height`.
+2. `library/include/borealis/views/scrolling_frame.hpp` and `library/lib/views/scrolling_frame.cpp`: new `ScrollAnchor` setting (`CENTER` or `TOP`; default `CENTER`) with `setScrollAnchor()`. `updateScrolling()` uses `localY` instead of the middle of the frame when the anchor is `TOP`. The recycler constructor sets `ScrollAnchor::TOP`. This is the part that really moves the row: `ScrollingFrame::updateScrolling()` runs on every focus change and `selectRowAt()` alone was not enough.
+3. `library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus()`: the frame only keeps the rows in view in memory, so UP from the top row had no cell to focus and borealis sent the focus to the header. Now, when the next row is not in memory, the frame scrolls it in with `selectRowAt()` and then focuses it. DOWN past the last loaded row uses the same path.
+4. Same function: a row change keeps the same column. The old code used `getDefaultFocus()`, which is the first tile. The column logic must only run when the focus is on a *child* of the row (a grid tile); a list cell (the genre and sort lists use the same recycler) takes the focus itself, and picking one of its children left a view that cannot take focus, which froze those lists on the first item. Guard: `focus != currentView && focus->getParent() == currentView`.
 
-- File: `sdmc:/switch/MovieArchive/state.json`. Small: one record per movie that was played or starred.
-- Write: `.tmp` then rename, same as `library_cache.cpp`. The card can lose power mid write.
-- One record: `{ key, positionSeconds, durationSeconds, watched, favorite, updatedAt }`.
-- Key for the record: the YouTube id when the note has one, else the video link, else the note id. A reposted note keeps the same progress. The note id alone would lose it.
-- Load once at start into memory; save when a value changes, at most every 20 s during playback, and at once when the player closes.
-- One rule, `watchstate::canResume()`: a record is resumable when it is not seen, its `position` is above 0 s, and it is not past `kWatchedFraction` (90%) of the length. There is no minimum. The Continue shelf, the `Watching` badge and the detail screen all ask it, so a film in Continue always offers `Continue at <place>`.
+5. `library/include/borealis/extern/nanovg/dk_renderer.hpp`, `library/lib/extern/nanovg/deko3d/dk_renderer.cpp` and `library/include/borealis/extern/nanovg/nanovg_dk.h`: new `DkRenderer::BeginUploadBatch()` / `EndUploadBatch()`, given to the app as `nvgBeginUploadBatchDk()` / `nvgEndUploadBatchDk()`. Before, every picture made its own command list and then waited for the graphics chip (`waitIdle`), which took 16 to 30 ms per picture. Inside a batch all the copies go into one command list. `src/media/cover_texture.cpp` uses it for the grid covers. `UploadBatch` (in `dk_renderer.cpp`) keeps the command memory and the scratch memory of the pixels alive until the chip is done with them.
 
-### Resume (feature 2)
+6. Same three files: the batch does not wait. `EndUploadBatch()` submits the copies, signals a `DkFence` of the batch and returns; the copies are on the drawing queue, so every later draw already sees the finished pictures. `CollectUploadBatches()` (called once for each frame in `DkRenderer::Flush`) frees a batch once its fence says the chip is done, and waits for all of them if more than four are open. `DeleteTexture()` waits for open batches first, because a picture on its way to the chip must not lose its memory. `dk::Fence::wait(0)` is the non-blocking test; `waitTimeout` does not exist in this deko3d version.
 
-- `A` on the detail screen plays from the saved time: the button reads `Continue at 12:34`. mpv takes the time with a `start=` option, so there is no seek after the load.
-- `X` reads `Start over` and is only there when a saved time exists. It clears the saved time and plays from 0.
-- No stick presses anywhere. Controls live on the detail screen only.
-- Position is read from `MpvPlayer::position()` and `duration()`, which the overlay already reads every frame.
+Device check: the selected row stays at the top, UP and DOWN keep the column and stay in the grid, and the genre and sort lists move again.
 
-### Watched (feature 1)
+### Patch for the shelf title (2026-12-12)
 
-- A movie counts as watched when playback reaches `kWatchedFraction` of the length, or when mpv ends. The record gets `watched = true` and the position is cleared. The player and `canResume()` read the same constant, so the seen mark and the resume cut are one number.
-- The tile shows a small tick in its corner, and the same `state.json` tells the row which covers have one.
-- A new sort choice `Unwatched first` puts watched movies at the end. Same list code as the other sorts.
+A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.
 
-### Favorites (feature 3)
+`switch/library/borealis/library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus`: every up and down move now calls `selectRowAt()` for the target row, whether it was loaded or not, so that row always sits at the top of the window.
 
-- `Y` on the detail screen toggles the star, and the tile shows it. No stick presses.
-- A header button `Favorites: Off/On` (touch and `L` button) filters the grid to starred movies. It works together with genre and sort.
-- The filter lives in `LibraryFilter`, so `filterAndSort()` keeps one code path and the host test can check it.
+`borealis/` is in `.gitignore`, so the change lives in this repository as `switch/patches/borealis-recycler-row-scroll.patch`. `switch/build.sh` applies it before the build: it looks for the marker line in the file and skips the patch when it is there, so a fresh clone and a patched clone both build. The old block was:
 
-### Detail screen with a check and a preload (feature 4)
+```cpp
+    long targetIndex = currentIndex + offset;
+    View* targetCell = loadedCellAt(targetIndex);
+    if (targetCell == nullptr && targetIndex >= 0
+        && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))
+    {
+        this->selectRowAt(this->cacheIndexPathData[static_cast<size_t>(targetIndex)], false);
+        targetCell = loadedCellAt(targetIndex);
+    }
+```
 
-`A` on a cover now opens a detail screen instead of the player. It answers "can this play, and do I want options?" before a single frame is shown, and it holds the buttons that used to be stick presses.
+## 21. Faults found and fixed, and the log
 
-Contents: the cover, the title, the year, the curator, the genres, the likes and zaps, and a status line. Under it, the buttons:
-
-- `A` — `Play`, or `Continue at 12:34` when there is a saved time.
-- `X` — `Start over`, only shown when there is a saved time.
-- `Y` — `Add to favorites` / `Remove from favorites`.
-- `B` — back to the library.
-
-While the screen is open a worker checks the link:
-
-- A YouTube note: run the same resolve the player uses, then ask the media link for its first 64 KB with a closed range. A 200 or 206 means the video is there.
-- A direct link: only the 64 KB range request.
-- The status line says `Checking the link`, then `Ready` with the quality (`720p`), or the reason: `YouTube: Sign in to confirm your age`, `The server did not answer`, `No picture this console can decode`.
-- When it fails, `A` still works: it retries. `B` always returns to the grid.
-- The checked link is kept for the player, so `A` skips the resolve: that is about 3 s saved on the first note. If the link is older than 30 s when `A` is pressed, the player resolves again.
-- The check stops when the screen closes. Nothing is left running behind the grid.
-
-After `A` the player still shows a short loading view until the first frame, with the same text style. That is the only place a failure can still appear, and it shows the reason with `B: back`.
-
-This is the first milestone, because the other milestones put their text and their buttons here.
-
-### Milestones
-
-Each milestone builds and can be checked on the device alone. Commit per milestone.
-
-1. Detail screen: new `activity/detail_activity.{hpp,cpp}`; `A` on a tile opens it. Play, back, and the cover, title and info. No check yet. The player keeps its short loading view.
-2. `core/watch_state.{hpp,cpp}`: record struct, load, save, lookup, update. Host test for the file format, a broken file and a missing file. Mirror the cache test.
-3. Check and preload on the detail screen: the worker, the status line, and the kept link for the player. This is the milestone that makes `A` start fast.
-4. Resume: `Continue at`, `Start over`, `start=` in the player, save every 20 s and on close.
-5. Watched: mark at 90% and at the end, `Seen` and `Watching` on the tile, `Unwatched first` sort. Done.
-   A film also counts as seen when mpv ends it, even below 90%: the player checks the end first and saves the length as the place.
-6. Favorites: `Y` on the detail screen, star on the tile, header filter button. Done.
-
-All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switch the `L` shoulder is `brls::BUTTON_LB`.
-
-### Risks
-
-- A press of `A` now costs two presses to start a film. That is the price of the options, and the check makes the second press start faster.
-- The check spends a little data even when the screen is closed again: the resolve plus 64 KB. That is a fair price and it is capped.
-- The checked link can expire. It is used only when it is under 30 s old; else the player resolves again.
-- A note that is reposted with a new link keeps no progress, by design of the key.
-- Writes: at most one small file write per 20 s of playback, and one per close. The video data still never touches the card.
-- `state.json` grows with use. Cap it at the 500 newest records; beyond that is not useful. A starred film is never dropped by the cap: the star is the viewer's choice, so the cap falls on the records that only hold a place.
-- The playback clock is not available before the file is loaded. The resume value is read from the store, not from mpv, so this is no problem.
-- The loading view must not hide the video of a movie that opens at once. It is removed on the first frame, and mpv writes that frame under the UI.
-
-## 6b. Debugging
+The log is the first place to look, and each fault below was found by a log line or by a screen that
+said nothing. A fix is never complete until the reason is in the log and the screen says what went
+wrong.
 
 - Every run writes `sdmc:/switch/MovieArchive/moviearchive.log` (rotated to `.old` at 512 KB).
 - The same lines go to stdout, so `nxlink -a <ip> -s MovieArchive.nro --args -d` shows them live.
@@ -496,75 +725,6 @@ All six milestones are in `78cbe8a` (1-5) and the favorites commit. On the Switc
 
 `CRASH terminate: Function not implemented` right after `library activity pushed`, and every relay fails with `cannot open TCP connection`. `Function not implemented` is ENOSYS, which a C++ std call throws as `std::system_error` (thread, mutex or file system). Build 2026-12-11 17:52 removed the extra thread and adds step names, so the next log names the exact call.
 
-## 7. Risks
-
-1. **mpv inside borealis.** Borealis has no video view. mpv draws with the OpenGL render API into an FBO, then that texture is shown by borealis (Switchfin does the same, and puts the frame render on the main thread through a `brls::sync` tick). Proof in M3, before building more UI on it. This is the main reason M0-M2 come first.
-2. **`switch-libmpv` is static and OpenGL only.** No deko3d video output, see D3. If that becomes a real limit, averne's mpv fork is the escape hatch.
-3. **`switch-curl` is 7.69** (no WebSocket support), hence the own mbedtls + wslay client.
-4. **secp256k1 on devkitA64** may need `-DSECP256K1_DISABLE_ASM=ON`. Only needed for D1 option 2/3.
-5. **I cannot run the .nro.** I can build it here and check the build, not the app on your console. Device tests are yours to run: copy `MovieArchive.nro` to `sdmc:/switch/MovieArchive/MovieArchive.nro`, or `nxlink -a <ip> -s MovieArchive.nro` with hbmenu open. I will give you a checklist per milestone.
-6. **archive.org** throttles (429) and some items are dark (403). Handled in M3 with the `is_dark` check and a descriptive User-Agent.
-7. **RAM.** Switch homebrew gets a small heap by default. Borealis plus mpv plus JSON caches needs a raised heap size in the NPDM/`__nx_heap_size`. Checked in M0.
-
-## 6j. Home screen with sections (plan, revised 2026-12-12)
-
-The app starts on a **Home** screen of one-row shelves. It has no header. The current grid becomes the **All Movies** screen, which keeps the genre, sort and favorites controls. A cover still opens the detail screen, and `A` there still plays.
-
-### The shelves, top to bottom
-
-1. **Continue watching** — always the first shelf, above Favorites. Every film that is not seen and has a saved place of 1 s or more, newest place first, 10 covers. There is no minimum: the point of the shelf is to take the viewer back to the film they stopped, even if it is one film, and even if it stopped early.
-2. **Favorites** — the starred films, the newest star first, 10 covers. A star whose note has left the library is skipped, and with no star the shelf is not there.
-3. **Newest** — the 10 newest notes by `createdAt`, newest first.
-4. **Top rated** — only films with more than 0 likes or more than 0 zaps take part. The top 25% of the films with likes, joined with the top 25% of the films with zaps, without doubles, shuffled, 10 covers. The row is not topped up and it is not filled from below: a small join gives a short row, and a film with no like and no zap never shows.
-5. **Genre shelves** — 6 genres that hold 10 or more films, in a random order, 10 random films from each.
-
-A shelf with no films is not shown, title and all: Home starts with Newest when nothing is in progress and nothing is starred. Ten shelves at most. Three shelves show at once; the rest is a scroll.
-
-### The screen has no header
-
-- The first shelf starts at the top of the screen, with 10 points of air above its title.
-- No title bar, no movie count, no Genre, Sort or Favorites pills. Those stay on All Movies.
-- The loading and error text floats: `Loading from the relays` in the middle of the screen, over the covers, until the first shelf is ready. Then it goes away.
-- Control hints float above the covers in the lower left corner: a small dark box with `A Open`, `X All Movies`. They are not focusable and they draw over the tiles, so they take no room from the shelves. The box is 28 points high, 12 points from the left and bottom edges, and it fades out 5 s after the last button press, like the player overlay.
-- All Movies keeps its own header, since that is where the controls live.
-
-### Sizes: 10 covers and 3 shelves on a 720 point screen
-
-- 10 tiles per shelf, one row, no wrap. Each tile is 128 points wide, the cover 116x174 (the same 2:3 shape).
-- Under a cover there is one line: the title, 13 points. The year, likes and zaps lines are not drawn on Home. They stay on All Movies, where the covers are bigger.
-- A shelf is 228 points: title 28, cover 174, title line 20, air 6. Three shelves take 684 of the 720 points, so three shelves and a hint of the fourth show at once.
-- The badges stay: YouTube, `Seen`, `Watching`, the gold star. They are made smaller for Home (10 point text, 3 point padding).
-- `MovieTile` gets a compact mode for Home: no meta and stats lines, smaller badges. `movie_grid.hpp` gets the Home sizes next to the All Movies sizes.
-
-### The six hour change
-
-- One number decides the shuffle: `bucket = floor(unixNow / 21600)`. It changes at 00:00, 06:00, 12:00 and 18:00.
-- The picker is a plain function: `buildHomeSections(movies, watchStore, bucket)`. The same library and the same bucket always give the same shelves, so a refresh after playback does not move the random shelves; only the Continue shelf changes.
-- The bucket is read when the screen is built and on `onResume` (back from the player or from All Movies). No timer: a shelf changes under your finger only if the bucket rolls over while you are away.
-- The shuffle is a small own generator (xorshift on the bucket), so it is easy to test and it writes nothing to the card.
-
-### Rows built from the watch state
-
-- The Continue shelf needs a note for each record: map `keyFor(movie)` to the note, skip a record whose film left the library, and skip `watched` ones.
-- A repost (two notes, one video) is shown once per shelf: a shelf keeps one note per key.
-- Nothing on Home is filtered by genre, sort or favorites. Those stay on All Movies, where they already work.
-
-### Screens and buttons
-
-- New `activity/home_activity.{hpp,cpp}` starts first. `main.cpp` pushes it instead of `LibraryActivity`.
-- New `core/home_sections.{hpp,cpp}` holds the picker and the shelf struct, so the host test can check it without the UI.
-- New `ui/home_grid.{hpp,cpp}`: one `RecyclerCell` per shelf (a title and a row of up to 10 compact `MovieTile`s), on the same `RecyclerFrame`. `getNextFocus` keeps left and right inside the shelf; up and down go to the shelf above or below.
-- `X`, and the floating `X All Movies` hint, push `LibraryActivity`. `B` there goes back to Home, which is the screen below it on the stack.
-- Home shows the detail screen on `A`, as the grid does now. After a film, `B` in the player lands on Home.
-
-### Milestones
-
-1. `core/home_sections` with a host test: the three fixed shelves, the caps, the de-duplication, the genre threshold, the same answer for the same bucket and a different answer for the next one. Done. Likes and zaps often point at the same films, so the top quarter can be a small set; the row is then topped up with the next best, so it is never short.
-2. `MovieTile` compact mode and `ui/home_grid` with the Home sizes; one shelf first, then the fixed three. Check on the device: three shelves on screen, the scroll, the focus, the covers. Done: `MovieTile(true)` is the compact tile and `ui/home_grid.{hpp,cpp}` holds `HomeShelfCell` and `HomeDataSource`, on a `RecyclerFrame` with 10 tiles a shelf. A shelf is 232 points (28 title + 174 cover + 20 title line + 10 air), so three fit on 720. Left and right stay inside a shelf; up and down go to the next shelf. The screens are wired in milestone 3, so this is not on the device yet.
-3. Home first, All Movies behind it, `B` back. Check on the device: start, `X`, `B`, open a film, play, `B` lands on Home. Done, with one change: Home and All Movies are the two modes of `LibraryActivity` and not two activities, because one mode switch keeps the loaded library. A second activity would fetch the 500 notes again on every `X`. `showMode()` swaps the two views, moves the status text and the focus, and the worker is started once. The dev mode name in the log is `activity: home shelves` or `activity: all movies`.
-4. The Continue shelf reads the watch state, the buckets are read on `onResume`, and the floating hints fade. The shelves read the watch store and the bucket is read on every refresh. The hints fade on their own 40 ms timer, not on a draw: a view with no alpha is not drawn, so the first version, which read the pad in its draw, could never come back. The timer reads the buttons and the sticks, so any input brings the box back, mapped or not, and a return from All Movies shows it for another 5 s. A tap on the faded box only brings it back.
-5. Sixth genre shelf, `PLAN.md` and the log lines kept current.
-
 ### Focus and the shelf title (2026-12-12, second round)
 
 Two faults came from the scrolling frame, not from the shelves:
@@ -573,75 +733,22 @@ Two faults came from the scrolling frame, not from the shelves:
    `switch/patches/borealis-scrolling-frame-focus-row.patch`.
 2. **No focus at start.** The first focus was asked for as soon as the data arrived, but a `RecyclerFrame` builds its cells in its first layout, one frame later. The focus request had nothing to land on, and the only focusable view left was the screen box under it, which draws no highlight. `focusFirstCover()` in `library_activity.cpp` asks again for the next four frames, and logs `activity: focus on the shelves, attempt N`.
 
-### The state file could not be replaced (2026-12-12)
-
-`state.json` held one old record and never changed, so every place was lost on a restart. The cause was the write: `watch_state::save()` wrote `state.json.tmp` and called `rename()` onto the file that was already there. The console's file service refuses that (`fsdev_rename` calls `fsFsRenameFile` and maps the failure to `EEXIST`), and the code only wrote a `remove` of the temp file, so the save failed in silence. The first save of the day worked because `state.json` did not exist yet.
-
-`save()` now removes the old file before the rename, and writes the file straight if the rename is still refused. A failed save is no longer silent: `watchstate::lastSaveError()` says what went wrong, and the player and the detail screen log `watch: the state file did not save (...)`. `tests/watch_state_test.cpp` checks that a second save over an existing file keeps the new place.
-
-### One write for every file (2026-12-12, after the state file)
-
-The same write was in two more places, and one of them mattered just as much:
-
-- `library_cache::save()` (the `library.json` that grows with every new film) did remove the old file first, but if the rename was refused after that, it deleted the temp file and returned false: `library.json` was gone and the new list never landed. The caller did log `cache: cannot write`, so it was not silent, but a refresh could lose the cache.
-- `cover_cache.cpp` renamed its `.part` file onto the cover without removing the cover that was there. A cover that had to be fetched again (an empty or cut file) was never replaced, and the `.part` was thrown away.
-
-`core/safe_write.{hpp,cpp}` now holds the one write: `writeText()` puts the text in `<path>.tmp`, calls `replaceWith()`, and writes the file straight if the rename is still refused; a failure says why. `replaceWith()` is the one rule for a file that is already there: a plain rename first, then the old file removed and the rename again. `watch_state::save()` and `library_cache::save()` call `writeText()`, so the two cannot drift apart. `cover_cache` and `covertexture::writeSmall()` call `replaceWith()` and `writeText()`. A cover that cannot take the place of the old one is thrown away and fetched again on a later start: a cover is a cache, so it does not need the copy step that the other code has. `tests/library_cache_test.cpp` checks that a second save over an existing file keeps the new list.
-
-The small cover copies were the last direct write: `covertexture::writeSmall()` wrote `covers/small/<name>.jpg` with a plain `fopen`, so a write that stopped halfway left a small file the app then found and used. It calls `safewrite::writeText()` now, so a cut write leaves the old small copy in place. ### What failed goes on the screen (2026-12-12)
-
-The log is on the card, not on the screen, so a save that failed for days was invisible. `core/notice.{hpp,cpp}` keeps one short line for each kind of work that can fail: the places (`watchstate::flush()`), the library file (`librarycache::save()`), the refresh (`runWorker`, when no relay answered, a count that `fetchLibrary` now gives) and the covers (`CoverCache`). A line stays until the same kind of work works again, so a failure is not lost between two frames, and the log keeps the reason. Home shows the line in a small red box in the lower right, next to the hints and over the covers: it takes no room and no focus, and `tickHints()` copies the words in each tick. `tests/notice_test.cpp` checks the line, the second failure and the clear.
-
-A small copy that is already bad is not kept either: `decode()` reads it, sees that libjpeg cannot read it, and makes a new one from the big cover.
-
-### One any-input check (2026-12-12)
-
-`ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
-
-### Review of the one rule (2026-12-12)
-
-- The `Watching` badge had its own test, `position > 0`. A film at 97% showed the badge and was not on the shelf, and its detail screen said `Play`. It asks `canResume()` now.
-- The seen mark was 90% in the player and 95% in the rule. `kWatchedFraction` is the one number: the player marks the film seen at it, and `canResume()` refuses a place past it.
-- `canResume()` is one expression, and `continueList()` returns early when the store is empty.
-- Checked every screen: the detail screen asks `resumePosition()`, the player only writes the record, and the covers only read the badge. `watch_state` holds the rule for all of them.
-
-### One rule for "in progress" (2026-12-12)
-
-The shelf took any place above 0 s and the detail screen needed 30 s, so a film stopped at 16 s showed in Continue and offered only `Play`. `watchstate::canResume()` now holds the rule for both, and `resumePosition()` is `canResume() ? position : 0`. `home_sections.cpp` uses it for the shelf, so the two can never disagree again.
-
 ### Focus keeps its place (2026-12-12)
 
 Coming back from a detail screen reloaded the covers, and `reloadData()` puts the scroll back to the top and the focus on the first cover. So `A` then `B` always landed on the first shelf.
 
 `ui/movie_grid.hpp` now has `TileRowCell`, the base of both the grid row and the home shelf: it can say which cover holds the focus and put the focus back on one. Before a refresh reloads the cells, `library_activity.cpp` takes the row and the cover of the focused view; after the reload it scrolls that row in and focuses that cover. The place is only taken when the focus is inside that frame, because the other screen's rows are also `TileRowCell`s and their row numbers mean nothing there.
 
-### Borealis patch for the shelf title (2026-12-12)
+### One any-input check (2026-12-12)
 
-A moved-to row was only scrolled to the top of the window when the frame had to load it. Moving back up to a row still in memory left the scroll where it was, so the top shelf lost its title above the edge of the screen.
+`ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
 
-`switch/library/borealis/library/lib/views/recycler.cpp`, `RecyclerFrame::getNextCellFocus`: every up and down move now calls `selectRowAt()` for the target row, whether it was loaded or not, so that row always sits at the top of the window.
+## 22. Risks
 
-`borealis/` is in `.gitignore`, so the change lives in this repository as `switch/patches/borealis-recycler-row-scroll.patch`. `switch/build.sh` applies it before the build: it looks for the marker line in the file and skips the patch when it is there, so a fresh clone and a patched clone both build. The old block was:
-
-```cpp
-    long targetIndex = currentIndex + offset;
-    View* targetCell = loadedCellAt(targetIndex);
-    if (targetCell == nullptr && targetIndex >= 0
-        && targetIndex < static_cast<long>(this->cacheIndexPathData.size()))
-    {
-        this->selectRowAt(this->cacheIndexPathData[static_cast<size_t>(targetIndex)], false);
-        targetCell = loadedCellAt(targetIndex);
-    }
-```
-
-### Issues I see
-
-1. **Covers are small.** 116 points wide on 1280 is about a third of the old cover. A title is one line, so a long title is cut. This is the price of 10 covers and 3 shelves; All Movies keeps the big covers.
-2. **Nine shelves means scrolling.** Three show at once. That is fine if the Continue shelf is at the top: the usual action is the top shelf and the second one.
-3. **A film can move or leave.** A top-25% pick rotates out for 6 hours, and a genre shelf shows 10 of maybe 60. All Movies is always the complete answer, and the `Likes` sort is the stable order.
-4. **Covers keep coming.** Each 6 hour change asks for covers the card has not drawn yet. They are cached in `sdmc:/switch/MovieArchive/covers`, so the cost is bandwidth, not the card. The folder never shrinks today; a later cleanup could drop the oldest files.
-5. **Reposts.** De-duplication by watch key means one video, one cover, in each shelf. The same film can still appear in two shelves (Newest and a genre), which is normal for this kind of screen.
-6. **A row with 3 films.** A short Continue shelf is not padded; it just ends, and the focus moves on to the next shelf.
-7. **Memory.** The cover store keeps up to 400 pictures at 270 px wide, which is more than a 116 point cover needs. After Home is in, the texture width can drop to 200 if the device shows a gain; it is a one line change.
-8. **No search.** Home has no search box and the console has no keyboard, so the genre and sort controls on All Movies stay the way to find something.
-9. **The floating hints sit over a cover.** In the lower left they cover part of the third shelf. They fade after 5 s, and they come back on a button press.
+1. **mpv inside borealis.** Settled (section 10): mpv draws straight into the framebuffer that borealis presents, and the UI draws on top. A focused borealis view paints its own highlight over itself, so a full screen view needs `setHideHighlight(true)`. Keep that in mind for every new full screen view.
+2. **Our mpv is our own build.** Stock `switch-libmpv` has no deko3d output and no audio. The build comes from averne's fork through `switch/build-mpv.sh`, which needs meson, waf and the devkitPro ports (decision D3). A portlibs update can break it.
+3. **`switch-curl` is 7.69** (no WebSocket support), hence the own mbedtls + wslay client.
+4. **secp256k1 on devkitA64** may need `-DSECP256K1_DISABLE_ASM=ON`. Only needed for D1 option 2/3.
+5. **The device tests are yours.** I can build the `.nro` and run the host tests here, not the app on your console. A check is: copy the file over FTP (section 3), then read the log or look at the screen. Ask me for a checklist when a change needs one.
+6. **archive.org** throttles (429) and some items are dark (403). Handled in M3 with the `is_dark` check and a descriptive User-Agent.
+7. **RAM.** Switch homebrew gets a small heap by default. Borealis plus mpv plus JSON caches needs a raised heap size in the NPDM/`__nx_heap_size`. Checked in M0.
