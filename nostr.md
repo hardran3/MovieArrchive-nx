@@ -368,3 +368,88 @@ queue, and every REQ has its own subscription id.
 6. **The defaults drift.** `nostr/defaults.cpp` says it copies the TypeScript app. Once the config file
    exists, the defaults are only a first start. Keep them in one place and say in the file that they
    are a copy (open).
+
+## 10. Info: what we learned about nostr requests (2026-12-13)
+
+Six hours went into the social pass because we changed many things at once and guessed instead of
+reading. This section keeps the facts, so the next person does not pay for them again.
+
+### The shape of a request
+
+1. **One socket per relay. Many subscriptions on it.** This is what every client does and what the
+   developer guide says: open one connection per relay and run all your subscriptions over it. A new
+   TLS handshake per ask is slow (2 to 3 s each on this console) and it is hammering the relay.
+2. **A `REQ` may hold several filters.** NIP-01 joins them with OR:
+   `["REQ","q7",{...},{...},{...}]`. This is the way to ask for many lists of ids in one go, and it is
+   the reason the social pass works today: 8 filters of 50 ids per `REQ`, two `REQ`s per relay for
+   530 ids.
+3. **Never send `CLOSE` and then a new `REQ` on the same socket.** That was the whole fault. The
+   relays hung up inside 250 ms of the next ask: `relay connection lost` on six sockets at once. With
+   the closes moved to the end of the relay's turn, both requests are served on one socket and no
+   relay hangs up. The spec does define `CLOSE`, and relay handling of it is not the same everywhere;
+   the safe rule is to ask everything you need, then close.
+4. **Give every `REQ` its own subscription id** (`q1`, `q2`, ...). Relays keep subscriptions apart by
+   that string, and reusing one that has been closed is at best unclear.
+5. **An empty list matches nothing.** NIP-01: if a filter list is empty, no event can satisfy it, so
+   the relay answers `EOSE` at once with no events. An instant empty answer is a sign of an empty or
+   rejected filter, not of a slow relay. Clients should never send an empty list.
+6. **Keep `#e` lists at 50 values.** Some relays refuse a filter with more than 64 values, and nostream
+   counts all values of a filter together (2500 by default). 50 is inside every limit we met.
+7. **`limit`, `max_limit` and `default_limit`.** A relay clamps a larger `limit` silently, and some
+   send a `default_limit` page if you send none. With `#e` lists we leave `limit` out: every match
+   comes back, newest first.
+8. **A relay may answer `EOSE` with nothing and mean it.** `nostr.snort.social` returns 0 events for
+   every social request and 0 notes for kind 1. That is an answer, not a failure, and it must not
+   mark the relay dead.
+
+### The relay limits we measured (NIP-11, 2026-12-13)
+
+| relay | software | `max_subscriptions` | `max_limit` | `max_message_length` | auth |
+| --- | --- | --- | --- | --- | --- |
+| nos.lol | strfry | 200 | 500 | 131 072 | no |
+| nostr.mom | strfry | 200 | 500 | 131 072 | no |
+| nostr.land | NFDB | 200 | - | 65 535 | no |
+| relay.ditto.pub | Ditto | 20 | 1000 | 4 000 000 | no |
+| relay.snort.social | memlay | 300 | 5000 | 524 288 | no |
+| spatia-arcana.com | pyramid | 1001 | 500 | 100 000 | no |
+
+None of them limits us to one subscription, and none asks for auth. A kept socket with two requests
+is far inside every published limit.
+
+### The wslay rules (the library under our WebSocket)
+
+1. **The receive callback returns -1 and names the reason.**
+   `wslay_event_set_error(ctx, WSLAY_ERR_WOULDBLOCK)` for "no data yet",
+   `WSLAY_ERR_CALLBACK_FAILURE` for end of file or a broken socket. Returning the code itself is
+   wrong: wslay reads it as a fatal failure, turns reading off for that socket for good, and the
+   socket goes deaf. This was our bug, and it only showed on a kept socket, because a fresh socket is
+   never read twice.
+2. **After a fatal error, do not call `wslay_event_recv()` again.** Close the socket. `poll()` sets
+   `wsBroken` and the owner drops the socket.
+3. **Flush on every poll.** A queued frame is a message the relay never sees.
+4. **End of file is a dead socket, not "would block".** Saying "would block" hides a dead socket for
+   ever, which a kept socket makes worse. `lastError()` says "relay connection lost".
+
+### Numbers from the console (2026-12-13)
+
+| build | shape | time | interactions | movies |
+| --- | --- | --- | --- | --- |
+| `89350bc` | fresh socket per ask, 50 ids, 11 batches | 102 s | 2013 | 483 |
+| `8666303` | kept socket, 8 filters per `REQ`, 2 `REQ`s per relay | 17.7 s | 2195 | 483 |
+
+The count of movies with interactions is the same: 483. The social pass is six times faster, and the
+relays are asked twice instead of eleven times.
+
+### How to work on this code
+
+1. Keep the known-good build. Put its commit and card sha256 in the message and go back to it when a
+   change fails. `89350bc` and today's `8666303` both give 483 movies.
+2. One change at a time, then read the log. Eight changes in one commit cost the whole day: no result
+   could be attributed to anything.
+3. Read the library and spec pages before the first theory, not after the third. The wslay manual had
+   the answer on its first page.
+4. Every failure must say why in the log. A silent `0 replies` looked like an empty answer for hours;
+   one line, `relay connection lost`, found the cause.
+5. Say "new build on the console, please test it" in the same message as the upload. A test the user
+   cannot see is a test that never happens.
+6. Before a theory about the console, read NIP-11 of the relay: `curl -H "Accept: application/nostr+json" https://relay/`. The limits are published.
