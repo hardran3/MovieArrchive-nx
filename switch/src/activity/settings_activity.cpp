@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include <borealis/core/style.hpp>
+
 #include "core/build_info.hpp"
 #include "core/config.hpp"
 #include "core/log.hpp"
@@ -18,10 +20,25 @@ const NVGcolor kOnColor = nvgRGBA(150, 220, 170, 255);
 const NVGcolor kOffColor = nvgRGBA(150, 150, 158, 255);
 const NVGcolor kValueColor = nvgRGBA(210, 210, 218, 255);
 
-// The theme puts the sidebar of a brls::TabFrame at 410 points, which is a third
-// of the screen for three words. The frame reads the metric when it is made, so
-// the width goes in before the frame exists.
-constexpr float kSidebarWidth = 170.0f;
+// The theme lays a sidebar out for a 410 point column: 80 points of air on the
+// left, 40 on the right and 70 point items. With three words that is mostly empty
+// space and no room for the words, so the numbers are set for a narrow column.
+// The frame and its items read these metrics when they are made, so they go in
+// before the frame exists.
+constexpr float kSidebarWidth = 150.0f;
+
+void setSidebarStyle()
+{
+    brls::Style style = brls::getStyle();
+    style.addMetric("brls/tab_frame/sidebar_width", kSidebarWidth);
+    style.addMetric("brls/sidebar/padding_left", 8.0f);
+    style.addMetric("brls/sidebar/padding_right", 8.0f);
+    style.addMetric("brls/sidebar/padding_top", 6.0f);
+    style.addMetric("brls/sidebar/padding_bottom", 6.0f);
+    style.addMetric("brls/sidebar/item_height", 52.0f);
+    style.addMetric("brls/sidebar/item_font_size", 20.0f);
+    style.addMetric("brls/sidebar/item_accent_margin_sides", 6.0f);
+}
 
 // A key and its words, without a tap: this screen is for the pad.
 brls::Box* hint(const char* iconName, const std::string& words)
@@ -168,7 +185,7 @@ brls::View* SettingsActivity::createContentView()
     title->setMarginBottom(10.0f);
     root->addView(title);
 
-    brls::getStyle().addMetric("brls/tab_frame/sidebar_width", kSidebarWidth);
+    setSidebarStyle();
     tabs_ = new brls::TabFrame();
     tabs_->setGrow(1.0f);
     tabs_->addTab("General", [this]() { return createGeneralTab(); });
