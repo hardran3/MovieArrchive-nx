@@ -64,13 +64,11 @@ public:
     std::vector<NostrEvent> fetchNotes(const std::vector<std::string>& authors, const std::vector<int>& kinds,
         int64_t since, const FetchOptions& options, int* relaysAnswered = nullptr);
 
-    // One REQ per relay for this filter, one relay after another, each on a fresh
-    // socket that is closed before the next relay starts. No paging. This is the
-    // shape of the social pass at commit `edb9e3d`, which found the interactions on
-    // every run; the parallel version of it came back empty on the console.
-    std::vector<NostrEvent> fetchByFilter(const Filter& filter, const FetchOptions& options);
-
-    // Likes and zaps for these event ids, in batches so relays do not choke.
+    // Likes and zaps for these event ids, in batches so relays do not choke. One
+    // socket per relay is kept for the whole pass, so the same relay is asked 11
+    // times over one connection and not 11. One relay at a time, sub id q, 50 ids,
+    // poll(100), 4 s of silence: the shape of `edb9e3d`, which found the interactions
+    // every run. The parallel version of it came back empty on the console.
     std::map<std::string, SocialCount> fetchSocialStats(const std::vector<std::string>& eventIds,
         const FetchOptions& options, int batchSize = 50);
 };

@@ -299,6 +299,16 @@ Five differences from the web app, all in one build:
    no single cause was proven: the same request from this computer still gets events.
    So the shape that worked goes back first, and any change after it is one at a time,
    with the log read before the next one.
+   The first change on top of it: `fetchSocialStats()` keeps one socket per relay for
+   the whole pass instead of one per batch — the same relay was asked 11 times, so 11
+   TLS handshakes became 1. The pass ran 21 s to 124 s with about 9 s per batch, and
+   most of that was handshakes (`nostr.mom` alone took 2 to 3 s a batch). Everything
+   else stays: one relay at a time, sub id `q`, 50 ids, `poll(100)`, 4 s, no linger,
+   no request limit. A dead socket is dropped and its relay is marked by the health
+   rule; the kept sockets are closed when the pass ends.
+   What the log must show after this change: the same 183, 200, 222 and 483 numbers,
+   and a pass that ends in about 20 s. A count of 0 means the kept socket is the
+   problem, and the build before it (`89350bc`) is the one to go back to.
 4. **The handshake sends `Origin: https://moviearchive.local`.** A test from the
    computer with and without it: `nos.lol` answered `101` both ways, and
    `relay.damus.io` and `relay.primal.net` answered a normal `200` page both ways. So
