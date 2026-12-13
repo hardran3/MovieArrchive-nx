@@ -292,7 +292,10 @@ Five differences from the web app, all in one build:
 3. **All relays at once in `fetchByFilter()`.** One REQ to every relay, then read
    every socket until EOSE, the idle limit or `requestTimeoutMs` (15 s). A slow relay
    holds only itself. `lingerMs` (1000 for the social pass) keeps reading after the
-   first EOSE, and the batch is 25 ids instead of 50.
+   first EOSE, and the batch is 25 ids instead of 50. Each socket gets a real wait of
+   20 ms (`kReadWaitMs`) on its turn: a zero poll becomes a 1 ms read in mbedtls, and
+   on the console that came back empty. The social pass allows 15 s of silence and
+   25 s per request, the numbers of the other app, because 25 ids is a big answer.
 4. **The handshake sends `Origin: https://moviearchive.local`.** A test from the
    computer with and without it: `nos.lol` answered `101` both ways, and
    `relay.damus.io` and `relay.primal.net` answered a normal `200` page both ways. So

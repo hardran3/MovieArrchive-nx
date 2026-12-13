@@ -3,10 +3,8 @@
 #include <json.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <memory>
 #include <set>
-#include <thread>
 
 #include "core/movie_parser.hpp"
 #include "nostr/defaults.hpp"
@@ -32,6 +30,12 @@ int64_t nowMs()
 {
     return relayhealth::nowMs();
 }
+
+// How long one socket waits for its next frame on each turn of the parallel loop.
+// A zero wait was tried and is wrong: mbedtls turns it into a 1 ms read, and on
+// the console that came back with nothing while the relay was still sending. A
+// turn over six sockets costs 120 ms, which is small next to the answer.
+constexpr int kReadWaitMs = 20;
 
 }  // namespace
 
@@ -101,7 +105,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
 
     auto readSlot = [&](Slot& slot) {
         bool sawFrame = false;
-        const bool alive = slot.client->poll(0, [&](const std::string& text) {
+        const bool alive = slot.client->poll(kReadWaitMs, [&](const std::string& text) {
             sawFrame = true;
             const Frame frame = parseFrame(text);
             if (frame.type == FrameType::Event) {
@@ -159,8 +163,6 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             if (nowMs() - slot.lastFrameMs >= options.pageIdleTimeoutMs)
                 slot.eose = true;
         }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 
     if (timedOut) {
@@ -184,7 +186,6 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             }
             if (!anyAlive)
                 break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
 

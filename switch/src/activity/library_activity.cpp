@@ -1115,9 +1115,11 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     MA_LOG("social: asking for %zu ids", ids.size());
     MA_STEP("worker: social fetch");
     nostr::FetchOptions socialOptions = options;
-    socialOptions.pageIdleTimeoutMs = 4000;
-    // A late reply is still a reply, and the batch stays small so a relay does not
-    // cut the answer short. The TypeScript app uses 20 and a 2 s linger.
+    // A batch of 25 ids is a big answer from a busy relay, and 4 s of silence was
+    // too short: it cut the answer before the events came. These are the numbers
+    // of the other app (gruuv): 15 s for one request, plus a moment of linger.
+    socialOptions.pageIdleTimeoutMs = 15000;
+    socialOptions.requestTimeoutMs = 25000;
     socialOptions.lingerMs = 1000;
     const auto stats = service.fetchSocialStats(ids, socialOptions, 25);
     MA_LOG("social: %zu movies have interactions", stats.size());
