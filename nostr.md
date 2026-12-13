@@ -190,12 +190,13 @@ Each one builds and can be checked on the console alone. One commit each.
    line: `config: loaded 5 relays (5 on), 4 curators (4 on), 0 outbox lists`. The card check, once the
    `.nro` runs: `config.json` appears under `sdmc:/switch/MovieArchive/`, and the log names what it
    loaded.
-2b. **The tabs. NEXT (2026-12-13).** `brls::TabFrame` with General, Curators and Relays. The relay rows
-   move to their own tab without a change of behaviour; `Read the lists from the card` and `Reset` move
-   to General; `LB` and `RB` switch tabs, and the tab that was open last opens first. The Curators tab
-   starts empty with one line, `No curator yet. Y adds one.`, so the three tabs exist at once. Check on
-   the console: the screen opens with a row focused, `LB` and `RB` move the tab and keep the focus on a
-   row, and a relay is still turned on and off with `A`.
+2b. **The tabs. DONE (2026-12-13).** `brls::TabFrame` with General, Curators and Relays; the relay
+   rows are on Relays; the counts and the two whole-list actions are on General; `LB` and `RB` move the
+   tab and land the focus on a row; the open tab is remembered, and Relays is first. The Curators tab
+   holds one line until milestone 3. A row has no `B` of its own any more: `brls::TabFrame` gives the
+   sidebar the focus on the first press, and the next press leaves the screen. The card check: `LB`
+   and `RB` move the tab, `A` still turns a relay on and off, and `General` shows the two counts and
+   the build stamp.
 
 2. **The relay list on Settings. DONE (2026-12-13).** One row for each relay on
    `brls::ScrollingFrame`, with `On` or `Off` and the count beside the title. `A` turns a relay on or
@@ -225,7 +226,7 @@ Found on the console on 2026-12-13, in the order the work should take:
    of `RB` gave it. The frame that holds the rows sets its content in its first layout, one frame after
    the screen asks, so the screen now asks again for up to five frames, as the Home shelves do. Fixed
    with milestone 2; the console check is a fresh open with no button pressed.
-2. **The tabs (2b).** Small, and it is what makes the curator tab possible without a crowded screen.
+2. **The tabs (2b).** Done: the screen is tabbed, so the curator rows have a place of their own.
 3. **The curator rows (3).** The same pattern as the relay rows, so it is quick after 2b.
 4. **The outbox step (4).** The first milestone that changes what the app fetches, and the one that
    finds notes the five seeds never had.

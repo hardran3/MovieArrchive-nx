@@ -10,9 +10,17 @@
 namespace moviearchive {
 namespace {
 
-constexpr float kPad = 36.0f;
-constexpr float kRowHeight = 48.0f;
+constexpr float kPad = 26.0f;
+constexpr float kRowHeight = 46.0f;
 constexpr float kRowGap = 6.0f;
+
+const NVGcolor kOnColor = nvgRGBA(150, 220, 170, 255);
+const NVGcolor kOffColor = nvgRGBA(150, 150, 158, 255);
+const NVGcolor kValueColor = nvgRGBA(210, 210, 218, 255);
+
+// The tab that was open last, so a viewer who comes to fix a relay lands on
+// Relays again.
+int gLastTab = 2;
 
 // A key and its words, without a tap: this screen is for the pad.
 brls::Box* hint(const char* iconName, const std::string& words)
@@ -40,18 +48,35 @@ brls::Box* hint(const char* iconName, const std::string& words)
     return box;
 }
 
+// A tab is a column of rows with a little air on the left of the sidebar.
+brls::Box* tabBox()
+{
+    auto* box = new brls::Box(brls::Axis::COLUMN);
+    box->setGrow(1.0f);
+    box->setPadding(kPad, kPad, kPad / 2.0f, kPad / 2.0f);
+    return box;
+}
+
+brls::Label* note(const std::string& words)
+{
+    auto* label = new brls::Label();
+    label->setText(words);
+    label->setFontSize(15.0f);
+    label->setTextColor(nvgRGBA(160, 160, 168, 255));
+    label->setMarginTop(8.0f);
+    label->setWidthPercentage(100.0f);
+    return label;
+}
+
 }  // namespace
 
-// One row of the relay list. It takes the focus and its own A and X, so the
-// screen never has to guess which row the viewer means.
-class SettingsActivity::RelayRow : public brls::Box {
+// One line of a tab. It takes the focus only when it answers a button, so the
+// focus never lands on a line that does nothing.
+class SettingsActivity::Row : public brls::Box {
 public:
-    RelayRow(SettingsActivity* owner, size_t index, const std::string& url, bool on)
-        : owner_(owner)
-        , index_(index)
+    explicit Row(const std::string& name)
     {
         setAxis(brls::Axis::ROW);
-        setFocusable(true);
         setHeight(kRowHeight);
         setMarginBottom(kRowGap);
         setPadding(0.0f, 16.0f, 0.0f, 16.0f);
@@ -59,42 +84,64 @@ public:
         setBackgroundColor(nvgRGBA(255, 255, 255, 26));
         setAlignItems(brls::AlignItems::CENTER);
 
-        auto* urlLabel = new brls::Label();
-        urlLabel->setText(url);
-        urlLabel->setFontSize(17.0f);
-        urlLabel->setGrow(1.0f);
-        addView(urlLabel);
+        auto* nameLabel = new brls::Label();
+        nameLabel->setText(name);
+        nameLabel->setFontSize(17.0f);
+        nameLabel->setGrow(1.0f);
+        addView(nameLabel);
 
-        state_ = new brls::Label();
-        state_->setFontSize(15.0f);
-        addView(state_);
-        showState(on);
+        value_ = new brls::Label();
+        value_->setFontSize(15.0f);
+        value_->setMarginLeft(12.0f);
+        value_->setVisibility(brls::Visibility::GONE);
+        addView(value_);
+    }
 
-        registerAction("On or off", brls::BUTTON_A, [this](brls::View*) {
-            owner_->toggleRelay(index_);
-            return true;
-        });
-        // The row asks first, so the remove runs from the dialog and not from
-        // inside this row: the rows are made again after it.
-        registerAction("Remove", brls::BUTTON_X, [this](brls::View*) {
-            owner_->askRemoveRelay(index_);
+    // The value on the right, for a count that changes while the tab is open.
+    brls::Label* valueLabel() const { return value_; }
+
+    void setValue(const std::string& text, NVGcolor color)
+    {
+        value_->setText(text);
+        value_->setTextColor(color);
+        value_->setVisibility(text.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    }
+
+    // A: the line does something when it is picked.
+    void setSelect(std::function<void()> onSelect)
+    {
+        select_ = std::move(onSelect);
+        setFocusable(true);
+        registerAction("Select", brls::BUTTON_A, [this](brls::View*) {
+            if (select_)
+                select_();
             return true;
         });
     }
 
-    // The switch without a new row: the row that answered A is never deleted
-    // under its own handler.
-    void showState(bool on)
+    // X: the line can be taken out. The caller asks first, so the row is never
+    // deleted inside its own handler.
+    void setRemove(std::function<void()> onRemove)
     {
-        state_->setText(on ? "On" : "Off");
-        state_->setTextColor(on ? nvgRGBA(150, 220, 170, 255) : nvgRGBA(150, 150, 158, 255));
+        remove_ = std::move(onRemove);
+        setFocusable(true);
+        registerAction("Remove", brls::BUTTON_X, [this](brls::View*) {
+            if (remove_)
+                remove_();
+            return true;
+        });
     }
 
 private:
-    SettingsActivity* owner_;
-    size_t index_;
-    brls::Label* state_ = nullptr;
+    brls::Label* value_ = nullptr;
+    std::function<void()> select_;
+    std::function<void()> remove_;
 };
+
+SettingsActivity::~SettingsActivity()
+{
+    *alive_ = false;
+}
 
 brls::View* SettingsActivity::createContentView()
 {
@@ -116,30 +163,16 @@ brls::View* SettingsActivity::createContentView()
 
     auto* title = new brls::Label();
     title->setText("Settings");
-    title->setFontSize(32.0f);
+    title->setFontSize(28.0f);
+    title->setMarginBottom(10.0f);
     root->addView(title);
 
-    // The relay list, with the count that says what the app will use.
-    auto* header = new brls::Box(brls::Axis::ROW);
-    header->setAlignItems(brls::AlignItems::CENTER);
-    header->setMarginTop(20.0f);
-
-    auto* headerLabel = new brls::Label();
-    headerLabel->setText("Relays");
-    headerLabel->setFontSize(20.0f);
-    header->addView(headerLabel);
-
-    count_ = new brls::Label();
-    count_->setFontSize(15.0f);
-    count_->setTextColor(nvgRGBA(150, 150, 158, 255));
-    count_->setMarginLeft(12.0f);
-    header->addView(count_);
-    root->addView(header);
-
-    scrolling_ = new brls::ScrollingFrame();
-    scrolling_->setGrow(1.0f);
-    scrolling_->setMarginTop(10.0f);
-    root->addView(scrolling_);
+    tabs_ = new brls::TabFrame();
+    tabs_->setGrow(1.0f);
+    tabs_->addTab("General", [this]() { return createGeneralTab(); });
+    tabs_->addTab("Curators", [this]() { return createCuratorsTab(); });
+    tabs_->addTab("Relays", [this]() { return createRelaysTab(); });
+    root->addView(tabs_);
 
     status_ = new brls::Label();
     status_->setFontSize(15.0f);
@@ -147,23 +180,13 @@ brls::View* SettingsActivity::createContentView()
     root->addView(status_);
 
     auto* hints = new brls::Box(brls::Axis::ROW);
-    hints->setMarginTop(10.0f);
+    hints->setMarginTop(8.0f);
     hints->setAlignItems(brls::AlignItems::CENTER);
-    hints->addView(hint("switch_button_a", "On or off"));
+    hints->addView(hint("switch_button_l", "Tab"));
+    hints->addView(hint("switch_button_a", "Select"));
     hints->addView(hint("switch_button_x", "Remove"));
-    hints->addView(hint("switch_button_l", "Reset"));
-    hints->addView(hint("switch_button_r", "Read the card"));
     hints->addView(hint("switch_button_b", "Back"));
     root->addView(hints);
-
-    // The build stamp stays: it is the answer to "did my .nro reach the card".
-    auto* build = new brls::Label();
-    build->setText(std::string("MovieArchive ") + buildinfo::appVersion() + "   build "
-        + buildinfo::date() + " " + buildinfo::time() + "   sdmc:/switch/MovieArchive/");
-    build->setFontSize(13.0f);
-    build->setTextColor(nvgRGBA(130, 130, 138, 255));
-    build->setMarginTop(6.0f);
-    root->addView(build);
 
     root->setFocusable(true);
     root->setHideHighlight(true);
@@ -171,31 +194,29 @@ brls::View* SettingsActivity::createContentView()
         brls::Application::popActivity();
         return true;
     });
-    root->registerAction("Reset the relays", brls::BUTTON_LB, [this](brls::View*) {
-        resetRelays();
+    // A tab is one shoulder button away from anywhere on the screen.
+    root->registerAction("Next tab", brls::BUTTON_RB, [this](brls::View*) {
+        switchTab(1);
         return true;
     });
-    root->registerAction("Read the card", brls::BUTTON_RB, [this](brls::View*) {
-        reloadFromCard();
+    root->registerAction("Previous tab", brls::BUTTON_LB, [this](brls::View*) {
+        switchTab(-1);
         return true;
     });
 
-    updateCount();
-    if (configError_.empty()) {
+    if (configError_.empty())
         setStatus("A new list is used on the next start.", false);
-    } else {
+    else
         setStatus("config.json cannot be read: " + configError_ + ". The defaults are shown.", true);
-        notice::fail(notice::Kind::Config, "config.json cannot be read. The defaults are used.");
-    }
-    buildRows(0);
 
     rootView_ = root;
+    if (gLastTab < 0 || gLastTab > 2)
+        gLastTab = 2;
+    activeTab_ = gLastTab;
+    // Opening a tab makes it: the frame builds the content when the sidebar
+    // item takes the focus.
+    tabs_->focusTab(activeTab_);
     return root;
-}
-
-SettingsActivity::~SettingsActivity()
-{
-    *alive_ = false;
 }
 
 void SettingsActivity::onContentAvailable()
@@ -203,72 +224,133 @@ void SettingsActivity::onContentAvailable()
     focusFirstRow(0);
 }
 
-void SettingsActivity::focusFirstRow(int attempt)
+void SettingsActivity::forgetTabViews()
 {
-    if (rows_.empty()) {
-        if (rootView_ != nullptr)
-            brls::Application::giveFocus(rootView_);
-        return;
-    }
-
-    brls::Application::giveFocus(rows_.front());
-    if (brls::Application::getCurrentFocus() == rows_.front()) {
-        MA_LOG("settings: focus on the first row");
-        return;
-    }
-
-    // The frame that holds the rows sets its content in its first layout, one
-    // frame after this screen asks. So the request is made again until it lands,
-    // as the Home shelves do.
-    if (attempt >= 5) {
-        MA_LOG("settings: no row took the focus after %d tries", attempt);
-        return;
-    }
-
-    const std::shared_ptr<bool> alive = alive_;
-    brls::delay(60, [this, alive, attempt]() {
-        if (!*alive)
-            return;
-        focusFirstRow(attempt + 1);
-    });
+    relayScroll_ = nullptr;
+    countRelays_ = nullptr;
+    countCurators_ = nullptr;
+    rows_.clear();
 }
 
-void SettingsActivity::buildRows(size_t focusIndex)
+brls::View* SettingsActivity::createGeneralTab()
 {
-    auto* column = new brls::Box(brls::Axis::COLUMN);
+    forgetTabViews();
+    activeTab_ = gLastTab = 0;
 
+    auto* box = tabBox();
+
+    auto* version = new Row("Version");
+    version->setValue(std::string("MovieArchive ") + buildinfo::appVersion(), kValueColor);
+    box->addView(version);
+
+    auto* build = new Row("Build");
+    build->setValue(std::string(buildinfo::date()) + "  " + buildinfo::time(), kValueColor);
+    box->addView(build);
+
+    auto* folder = new Row("Folder on the card");
+    folder->setValue("sdmc:/switch/MovieArchive/", kValueColor);
+    box->addView(folder);
+
+    // The two counts, and a way to the list they count.
+    auto* curators = new Row("Curators");
+    curators->setValue(curatorCountText(), kValueColor);
+    curators->setSelect([this]() { tabs_->focusTab(1); });
+    box->addView(curators);
+    countCurators_ = curators->valueLabel();
+    rows_.push_back(curators);
+
+    auto* relays = new Row("Relays");
+    relays->setValue(relayCountText(), kValueColor);
+    relays->setSelect([this]() { tabs_->focusTab(2); });
+    box->addView(relays);
+    countRelays_ = relays->valueLabel();
+    rows_.push_back(relays);
+
+    auto* read = new Row("Read the lists from the card");
+    read->setValue("A", kValueColor);
+    read->setSelect([this]() { reloadFromCard(); });
+    box->addView(read);
+    rows_.push_back(read);
+
+    auto* reset = new Row("Reset the lists to the defaults");
+    reset->setValue("A", kValueColor);
+    reset->setSelect([this]() { resetLists(); });
+    box->addView(reset);
+    rows_.push_back(reset);
+
+    box->addView(note("A list that was edited over FTP comes in with the read above, without a restart."));
+    return box;
+}
+
+brls::View* SettingsActivity::createCuratorsTab()
+{
+    forgetTabViews();
+    activeTab_ = gLastTab = 1;
+
+    auto* box = tabBox();
+    box->addView(note("The curator rows come next. Until then the four curators of config.json are used "
+                      "as they are, and the count is on General."));
+    return box;
+}
+
+brls::View* SettingsActivity::createRelaysTab()
+{
+    forgetTabViews();
+    activeTab_ = gLastTab = 2;
+
+    auto* box = tabBox();
+    box->addView(note("A relay that is off stays in the file. A new list is used at the next start."));
+
+    relayScroll_ = new brls::ScrollingFrame();
+    relayScroll_->setGrow(1.0f);
+    relayScroll_->setMarginTop(8.0f);
+    box->addView(relayScroll_);
+
+    fillRelayRows(0);
+    return box;
+}
+
+void SettingsActivity::fillRelayRows(size_t focusIndex)
+{
+    if (relayScroll_ == nullptr)
+        return;
+
+    auto* column = new brls::Box(brls::Axis::COLUMN);
     rows_.clear();
+
     if (config_.relays.empty()) {
-        auto* empty = new brls::Label();
-        empty->setText("No relay is in the list. LB puts the defaults back.");
-        empty->setFontSize(16.0f);
-        empty->setTextColor(nvgRGBA(160, 160, 168, 255));
-        empty->setMarginTop(12.0f);
-        column->addView(empty);
+        column->addView(note("No relay is in the list. General puts the defaults back."));
     } else {
         rows_.reserve(config_.relays.size());
         for (size_t i = 0; i < config_.relays.size(); i++) {
-            auto* row = new RelayRow(this, i, config_.relays[i].url, config_.relays[i].on);
+            const config::Relay& relay = config_.relays[i];
+            auto* row = new Row(relay.url);
+            row->setValue(relay.on ? "On" : "Off", relay.on ? kOnColor : kOffColor);
+            row->setSelect([this, i, row]() { toggleRelay(i, row); });
+            row->setRemove([this, i]() { askRemoveRelay(i); });
             rows_.push_back(row);
             column->addView(row);
         }
     }
 
     // The frame takes one child and deletes the one that was there.
-    scrolling_->setContentView(column);
+    relayScroll_->setContentView(column);
 
-    if (!rows_.empty())
-        brls::Application::giveFocus(rows_[focusIndex < rows_.size() ? focusIndex : rows_.size() - 1]);
+    if (!rows_.empty()) {
+        const size_t index = focusIndex < rows_.size() ? focusIndex : rows_.size() - 1;
+        brls::Application::giveFocus(rows_[index]);
+    }
 }
 
-void SettingsActivity::toggleRelay(size_t index)
+void SettingsActivity::toggleRelay(size_t index, Row* row)
 {
     if (index >= config_.relays.size())
         return;
 
     config::Relay& relay = config_.relays[index];
     relay.on = !relay.on;
-    static_cast<RelayRow*>(rows_[index])->showState(relay.on);
+    if (row != nullptr)
+        row->setValue(relay.on ? "On" : "Off", relay.on ? kOnColor : kOffColor);
     MA_LOG("settings: relay %s is %s", relay.url.c_str(), relay.on ? "on" : "off");
     save();
 }
@@ -293,17 +375,18 @@ void SettingsActivity::removeRelay(size_t index)
     MA_LOG("settings: relay %s removed", config_.relays[index].url.c_str());
     config_.relays.erase(config_.relays.begin() + static_cast<long>(index));
     save();
-    buildRows(index);
+    fillRelayRows(index);
 }
 
-void SettingsActivity::resetRelays()
+void SettingsActivity::resetLists()
 {
-    auto* dialog = new brls::Dialog("Put the default relays back?");
+    auto* dialog = new brls::Dialog("Put the default lists back? The relays and the curators of "
+                                    "nostr/defaults.cpp come back, and anything you added leaves.");
     dialog->addButton("Reset", [this]() {
-        config_.relays = config::defaults().relays;
-        MA_LOG("settings: relays reset to the defaults");
+        config_ = config::defaults();
+        MA_LOG("settings: both lists reset to the defaults");
         save();
-        buildRows(0);
+        updateCounts();
     });
     dialog->addButton("Keep", [] {});
     dialog->open();
@@ -328,8 +411,10 @@ void SettingsActivity::reloadFromCard()
         notice::fail(notice::Kind::Config, "config.json cannot be read. The defaults are used.");
     }
 
-    updateCount();
-    buildRows(0);
+    updateCounts();
+    // The relay rows are of the open tab only; this runs from General.
+    if (relayScroll_ != nullptr)
+        fillRelayRows(0);
 }
 
 void SettingsActivity::save()
@@ -344,7 +429,7 @@ void SettingsActivity::save()
         notice::fail(notice::Kind::Config, "The settings did not save to the card.");
         setStatus("The file did not save: " + error, true);
     }
-    updateCount();
+    updateCounts();
 }
 
 void SettingsActivity::setStatus(const std::string& text, bool bad)
@@ -355,12 +440,65 @@ void SettingsActivity::setStatus(const std::string& text, bool bad)
     status_->setTextColor(bad ? nvgRGBA(255, 170, 150, 255) : nvgRGBA(150, 150, 158, 255));
 }
 
-void SettingsActivity::updateCount()
+void SettingsActivity::updateCounts()
 {
-    if (count_ == nullptr)
+    if (countRelays_ != nullptr)
+        countRelays_->setText(relayCountText());
+    if (countCurators_ != nullptr)
+        countCurators_->setText(curatorCountText());
+}
+
+std::string SettingsActivity::relayCountText() const
+{
+    return std::to_string(config_.relays.size()) + ", "
+        + std::to_string(config::countRelaysOn(config_)) + " on";
+}
+
+std::string SettingsActivity::curatorCountText() const
+{
+    return std::to_string(config_.curators.size()) + ", "
+        + std::to_string(config::countCuratorsOn(config_)) + " on";
+}
+
+void SettingsActivity::switchTab(int step)
+{
+    if (tabs_ == nullptr)
         return;
-    count_->setText(std::to_string(config_.relays.size()) + " relays, "
-        + std::to_string(config::countRelaysOn(config_)) + " on");
+
+    int next = (activeTab_ + step) % 3;
+    if (next < 0)
+        next += 3;
+    // The frame gives the focus to the sidebar item, which builds the tab. Then
+    // the focus goes to a row, so a shoulder press never leaves the viewer in
+    // the sidebar.
+    tabs_->focusTab(next);
+    focusFirstRow(0);
+}
+
+void SettingsActivity::focusFirstRow(int attempt)
+{
+    if (rows_.empty())
+        return;
+
+    brls::Application::giveFocus(rows_.front());
+    if (brls::Application::getCurrentFocus() == rows_.front()) {
+        MA_LOG("settings: focus on the first row of tab %d", activeTab_);
+        return;
+    }
+
+    // The frame that holds the rows sets its content in its first layout, one
+    // frame after this screen asks, so the request is made again until it lands.
+    if (attempt >= 5) {
+        MA_LOG("settings: no row took the focus after %d tries", attempt);
+        return;
+    }
+
+    const std::shared_ptr<bool> alive = alive_;
+    brls::delay(60, [this, alive, attempt]() {
+        if (!*alive)
+            return;
+        focusFirstRow(attempt + 1);
+    });
 }
 
 }  // namespace moviearchive

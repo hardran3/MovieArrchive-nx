@@ -504,23 +504,35 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 
 ## 18. The Settings screen (2026-12-13)
 
-Status: Home opens it with `Y`, or with a tap on the `Y Settings` hint. The build stamp was seen on a
-console; the relay rows are new and have not been seen yet.
+Status: Home opens it with `Y`, or with a tap on the `Y Settings` hint. The build stamp and the relay
+rows were seen on a console; the three tabs are new and have not been seen yet.
 
-`activity/settings_activity.{hpp,cpp}` draws a dark screen with the relay list, a status line, the
-keys that work there, and the build stamp along the bottom. `core/build_info.{hpp,cpp}` holds the
+`activity/settings_activity.{hpp,cpp}` draws a titled screen with three tabs on a `brls::TabFrame`, a
+status line under them and the keys that work along the bottom. `core/build_info.{hpp,cpp}` holds the
 version, the date and the time, so the first line of the log and the screen cannot disagree about
 which `.nro` runs.
 
-One row for each relay, with `On` or `Off` on the right, and `5 relays, 5 on` beside the title:
+The tabs, with the names in a sidebar on the left:
 
-- `A` turns the focused relay on or off. The row changes at once and the file is written.
-- `X` removes it, after a `brls::Dialog` asks first. The remove runs from the dialog, so the row that
-  answered `X` is never deleted inside its own handler; the rows are made again after it.
-- `LB` puts the five default relays back, also after a question.
-- `RB` reads `config.json` again, so a list that was edited over FTP needs no restart.
-- `B` goes back. Every change is written at once, and a write that fails says so on the status line
-  and in the red box of Home (`Kind::Config`).
+- **General** holds the version, the build stamp, the folder, `Curators  4, 4 on` and `Relays  5, 5 on`
+  (a press on either count opens that tab), `Read the lists from the card` and `Reset the lists to the
+  defaults`. A line under them says that a list edited over FTP comes in without a restart.
+- **Curators** holds one line for now: the rows come at the next milestone.
+- **Relays** holds one row for each relay, with `On` or `Off` on the right.
+
+A row:
+
+- `A` turns the focused relay on or off, or runs the General row. The row changes at once and the file
+  is written.
+- `X` removes a relay, after a `brls::Dialog` asks first. The remove runs from the dialog, so the row
+  that answered `X` is never deleted inside its own handler; the rows are made again after it.
+- `B` goes back, but through the sidebar: `brls::TabFrame` gives the sidebar the focus on the first
+  press, and the next press leaves the screen. `LEFT` reaches the sidebar too.
+
+`LB` and `RB` move between the tabs from anywhere and put the focus on a row of the new tab, so the
+screen never leaves the viewer in the sidebar. The open tab is remembered between visits, and Relays is
+first, because a viewer who comes to Settings usually comes for a relay. Every change is written at
+once, and a write that fails says so on the status line and in the red box of Home (`Kind::Config`).
 
 The worker reads the file once, when the screen is built, so a new list is used at the next start.
 The screen says that in its status line.
@@ -530,11 +542,10 @@ Two things the console showed on 2026-12-13:
 - The rows did not take the focus when the screen opened; the first press of `RB` did it. The frame
   that holds the rows sets its content in its first layout, one frame after the screen asks, so
   `focusFirstRow()` now asks again for up to five frames, one each 60 ms, as the Home shelves do.
-- The screen becomes tabbed, because two lists and the build stamp do not fit one screen: `General` (the
-  build stamp, the counts, `Read the lists from the card`, `Reset the lists to the defaults`),
-  `Curators` and `Relays`, on a `brls::TabFrame` with the names in a sidebar. `LB` and `RB` move the
-  tab, `LEFT` from a row reaches the sidebar, and the tab that was open last opens first. The plan and
-  the key list are in `nostr.md` section 4, milestone 2b.
+- The screen is tabbed, because two lists and the build stamp do not fit one screen: `General`,
+  `Curators` and `Relays`, on a `brls::TabFrame` with the names in a sidebar. The whole-list actions
+  moved to General, so the shoulder buttons are free for the tabs. The plan and the key list are in
+  `nostr.md` section 4, milestone 2b.
 
 The curator list comes next (milestone 3 of `nostr.md`), then the cache size with a clear button. Each
 of them must say on the screen when it fails, as section 16 does for the files.
