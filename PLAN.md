@@ -17,6 +17,7 @@ The files under `sdmc:/switch/MovieArchive/`:
 |---|---|
 | `library.json` | the notes from the relays, a cache that a refresh rewrites |
 | `state.json` | the place in each film, the seen marks and the stars |
+| `config.json` | the relay and curator lists, and the cached outbox lists; a first start writes the defaults |
 | `covers/`, `covers/small/` | the cover pictures and their small copies |
 | `moviearchive.log` | the log of the last run, rotated to `.old` at 512 KB |
 | `boot.txt` | written first at start, so a crash before the log is visible |
@@ -178,7 +179,7 @@ Still open (M2b): title search with the on-screen keyboard, `movies.json` on the
 
 **M3 Playback. DONE.** Proven on the console: a film plays with picture and sound, the overlay shows the title, the bar and the time, and `B` closes it. A YouTube note plays the same way. The notes carry a direct link, so the `archive.org/metadata` step of the first plan was not needed and `ArchiveOrg::resolve()` was never written. The video path is sections 10 and 11; the overlay is section 12.
 
-**M4 Settings. STARTED (2026-12-13), plan in `nostr.md`.** The screen exists: `activity/settings_activity.{hpp,cpp}` shows the version, the build date and time, and the card folder, and Home opens it with `Y` or with a tap on the `Y Settings` hint (section 18). That is the first half of item 3 in section 2. Still to come on this screen: curator list with enable toggle, add npub (text box + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
+**M4 Settings. STARTED (2026-12-13), plan in `nostr.md`.** The screen exists: `activity/settings_activity.{hpp,cpp}` shows the version, the build date and time, and the card folder, and Home opens it with `Y` or with a tap on the `Y Settings` hint (section 18). That is the first half of item 3 in section 2. Milestone 1 of `nostr.md` is in: `core/config` keeps the relay list and the curator list in `config.json` on the card, written through the one safe write, and the worker takes both from it. Still to come on this screen: curator list with enable toggle, add npub (text box + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
 
 **M5 Social and zaps.** Read path first (likes, zap totals already in M2). Then, only if D1 is settled: signing with secp256k1 → kind 7 reaction "🍿", LUD-16 + NIP-57 zap request, QR of the invoice, receipt subscription for the "zap confirmed" toast.
 
@@ -507,9 +508,9 @@ and time, and the card folder. `core/build_info.{hpp,cpp}` holds those three str
 line of the log and the screen cannot disagree about which `.nro` runs. The screen takes the focus
 itself and hides the focus highlight, so `B` is the only button it needs.
 
-No list changes the app yet. The rest of M4 in section 8 comes here: the curator list, the relay
-list, and the cache size with a clear button. Each of them must say on the screen when it fails, as
-section 16 does for the files.
+No list is on this screen yet. The worker already reads `config.json` (section 8 and `nostr.md`), so
+the rows are the next step: the curator list, the relay list, and the cache size with a clear button.
+Each of them must say on the screen when it fails, as section 16 does for the files.
 
 The relay list, the curator list and the curator outbox relays (NIP-65) are planned in `nostr.md`,
 with the config file they need and the rule for a relay that does not answer.

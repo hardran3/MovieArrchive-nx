@@ -50,18 +50,22 @@ the old file (`PLAN.md` section 15). Path `sdmc:/switch/MovieArchive/config.json
 
 ```json
 {
-  "version": 1,
+  "v": 1,
   "relays": [ { "url": "wss://relay.damus.io", "on": true } ],
   "curators": [ { "npub": "npub1...", "on": true, "name": "KinoStr" } ],
   "outbox": [ { "pubkey": "<hex>", "relays": [ "wss://..." ], "savedAt": 1765670400 } ]
 }
 ```
 
-- A file that is missing or broken falls back to `defaultRelays()` and `defaultNpubs()`, and says so in
-  the log. The same file is written on the next change, so the fallback is not passed on as an empty
-  list.
-- A list that holds no entry with `on: true` is refused when it is saved: the screen says "Keep one
-  relay on", because an empty relay list would look like the network is down.
+- A missing file gives `defaultRelays()` and `defaultNpubs()`, and they are written to the card at
+  once, so there is a file to edit from the first start.
+- A broken file gives the defaults too, but it is **left as it is**: a person may be in the middle of an
+  edit over FTP, and the log says what was wrong with it.
+- A file whose relay list is empty is refused the same way, because an empty list would look like the
+  network is down. A list where every entry is off is a choice and is kept: the worker then shows the
+  card library and says "No relay is on" in the red box.
+- The screen will refuse to save a list with nothing on, so a viewer cannot shut the network off by
+  accident (milestone 2).
 - `name` is the curator's kind `0` name, filled the first time the profile is seen. It saves a JSON
   parse on the Settings screen and gives the row a title.
 - The outbox cache goes here and not in a third file. It is refreshed when it is older than 7 days or
@@ -167,10 +171,15 @@ drive it with a fake clock:
 
 Each one builds and can be checked on the console alone. One commit each.
 
-1. **`core/config`**: load, save, defaults, one entry per list, `RelayHealth` out of it. A test that
-   reads a good file, a broken file and a missing file. `runWorker()` takes its relays and keys from
-   the config. Nothing on the screen yet. Check: the log shows `config: 5 relays, 4 curators`, and a
-   `config.json` appears on the card.
+1. **`core/config`. DONE (2026-12-13).** `core/config.{hpp,cpp}` loads, saves and defaults the two
+   lists, `config.json` goes through `safewrite::writeText()`, and `runWorker()` takes its relays and
+   keys from it. A missing file is written with the defaults; a broken one is left alone. Two guards
+   keep the service from falling back to the compiled list: no relay on, or no curator on, shows the
+   card library and says so in the red box. `tests/config_test.cpp` covers a good, a broken and a
+   missing file, a hand-written file with duplicates, another version, and a file with no relay. Log
+   line: `config: loaded 5 relays (5 on), 4 curators (4 on), 0 outbox lists`. The card check, once the
+   `.nro` runs: `config.json` appears under `sdmc:/switch/MovieArchive/`, and the log names what it
+   loaded.
 2. **The relay list on Settings**: rows, `A` on/off, `X` remove with a confirm, `LB` reset, and a line
    that shows how many relays are on. The worker uses the config list.
 3. **The curator list on Settings**: the same, plus the name from the profiles when there is one, and

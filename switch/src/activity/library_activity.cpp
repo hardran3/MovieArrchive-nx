@@ -12,12 +12,12 @@
 #include <cmath>
 
 #include "core/bech32.hpp"
+#include "core/config.hpp"
 #include "core/home_sections.hpp"
 #include "core/log.hpp"
 #include "core/notice.hpp"
 #include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
-#include "nostr/defaults.hpp"
 #include "ui/home_grid.hpp"
 #include "ui/input.hpp"
 #include "ui/movie_grid.hpp"
@@ -813,16 +813,55 @@ void LibraryActivity::openSortDropdown()
 
 void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
 {
+    // The relays and the curators come from the card. `config.json` holds the
+    // defaults on the first start, and it can be edited over FTP; the Settings
+    // screen for the same lists is milestone 2 of nostr.md.
+    MA_STEP("worker: config");
+    const config::Loaded loaded = config::load(config::defaultPath());
+    if (loaded.fromFile) {
+        MA_LOG("config: loaded %s", config::describe(loaded.config).c_str());
+    } else if (!loaded.error.empty()) {
+        // The file is there but cannot be used. It is not overwritten: a person
+        // may be in the middle of an edit.
+        MA_LOG("config: %s not used (%s), the defaults are used", config::defaultPath(),
+            loaded.error.c_str());
+    } else {
+        // First start: put the defaults on the card, so they can be edited.
+        std::string error;
+        if (config::save(config::defaultPath(), loaded.config, &error))
+            MA_LOG("config: no file, wrote the defaults to %s", config::defaultPath());
+        else
+            MA_LOG("config: no file, and the defaults did not save (%s)", error.c_str());
+    }
+
+    // An empty list must not fall through to the defaults of the service: a
+    // viewer who turns every relay off gets the card library, and the red box
+    // says why.
+    const std::vector<std::string> relays = config::relayUrls(loaded.config);
+    if (relays.empty()) {
+        MA_LOG("worker: no relay is on, the card library only");
+        notice::fail(notice::Kind::Refresh, "No relay is on. The card library is shown.");
+        return;
+    }
+
     MA_STEP("worker: pubkeys");
     std::vector<std::string> pubkeys;
-    for (const auto& npub : nostr::defaultNpubs()) {
+    for (const auto& npub : config::curatorNpubs(loaded.config)) {
         const auto hex = npubToHex(npub);
         if (hex.has_value())
             pubkeys.push_back(*hex);
+        else
+            MA_LOG("config: %s is not an npub, left out", npub.c_str());
     }
-    MA_LOG("worker: %zu curator keys", pubkeys.size());
+    MA_LOG("worker: %zu curator keys, %zu relays", pubkeys.size(), relays.size());
+    if (pubkeys.empty()) {
+        MA_LOG("worker: no curator is on, the card library only");
+        notice::fail(notice::Kind::Refresh, "No curator is on. The card library is shown.");
+        return;
+    }
 
     nostr::FetchOptions options;
+    options.relays = relays;
     options.relay.ioTimeoutMs = 500;
     options.pageIdleTimeoutMs = 8000;
     options.isCancelled = [state]() { return state->cancelled.load(); };

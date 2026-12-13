@@ -38,6 +38,11 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
+    -o build/config_test config_test.cpp \
+    ../src/core/config.cpp ../src/core/safe_write.cpp ../src/nostr/defaults.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
     -o build/notice_test notice_test.cpp ../src/core/notice.cpp
 
 ./build/parser_test
@@ -45,4 +50,5 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 ./build/watch_state_test
 ./build/youtube_test
 ./build/home_sections_test
+./build/config_test
 ./build/notice_test
