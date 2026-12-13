@@ -96,8 +96,11 @@ tab is in memory, so the two lists never draw at once.
    from a curator's own list rather than from our list.
 
 `LB` and `RB` move between the tabs from anywhere on the screen, and `LEFT` from a row reaches the
-sidebar, which is the borealis way. The tab that opens first is the one that was open last, so a
-viewer who comes to fix a relay lands on Relays.
+sidebar, which is the borealis way. The screen opens on General, the first tab.
+
+The sidebar is narrow: the theme gives a `brls::TabFrame` 410 points, and three words do not need a
+third of the screen, so the screen sets `brls/tab_frame/sidebar_width` to 170 before it makes the
+frame. The frame reads that metric when it inflates, so the order matters.
 
 ### The keys
 
@@ -192,7 +195,7 @@ Each one builds and can be checked on the console alone. One commit each.
    loaded.
 2b. **The tabs. DONE (2026-12-13).** `brls::TabFrame` with General, Curators and Relays; the relay
    rows are on Relays; the counts and the two whole-list actions are on General; `LB` and `RB` move the
-   tab and land the focus on a row; the open tab is remembered, and Relays is first. The Curators tab
+   tab and land the focus on a row; the screen opens on General, and the sidebar is 170 points wide. The Curators tab
    holds one line until milestone 3. A row has no `B` of its own any more: `brls::TabFrame` gives the
    sidebar the focus on the first press, and the next press leaves the screen. The card check: `LB`
    and `RB` move the tab, `A` still turns a relay on and off, and `General` shows the two counts and

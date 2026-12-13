@@ -18,9 +18,10 @@ const NVGcolor kOnColor = nvgRGBA(150, 220, 170, 255);
 const NVGcolor kOffColor = nvgRGBA(150, 150, 158, 255);
 const NVGcolor kValueColor = nvgRGBA(210, 210, 218, 255);
 
-// The tab that was open last, so a viewer who comes to fix a relay lands on
-// Relays again.
-int gLastTab = 2;
+// The theme puts the sidebar of a brls::TabFrame at 410 points, which is a third
+// of the screen for three words. The frame reads the metric when it is made, so
+// the width goes in before the frame exists.
+constexpr float kSidebarWidth = 170.0f;
 
 // A key and its words, without a tap: this screen is for the pad.
 brls::Box* hint(const char* iconName, const std::string& words)
@@ -167,6 +168,7 @@ brls::View* SettingsActivity::createContentView()
     title->setMarginBottom(10.0f);
     root->addView(title);
 
+    brls::getStyle().addMetric("brls/tab_frame/sidebar_width", kSidebarWidth);
     tabs_ = new brls::TabFrame();
     tabs_->setGrow(1.0f);
     tabs_->addTab("General", [this]() { return createGeneralTab(); });
@@ -210,11 +212,9 @@ brls::View* SettingsActivity::createContentView()
         setStatus("config.json cannot be read: " + configError_ + ". The defaults are shown.", true);
 
     rootView_ = root;
-    if (gLastTab < 0 || gLastTab > 2)
-        gLastTab = 2;
-    activeTab_ = gLastTab;
-    // Opening a tab makes it: the frame builds the content when the sidebar
-    // item takes the focus.
+    // The screen opens on the first tab, General. Opening a tab makes it: the
+    // frame builds the content when the sidebar item takes the focus.
+    activeTab_ = 0;
     tabs_->focusTab(activeTab_);
     return root;
 }
@@ -235,7 +235,7 @@ void SettingsActivity::forgetTabViews()
 brls::View* SettingsActivity::createGeneralTab()
 {
     forgetTabViews();
-    activeTab_ = gLastTab = 0;
+    activeTab_ = 0;
 
     auto* box = tabBox();
 
@@ -285,7 +285,7 @@ brls::View* SettingsActivity::createGeneralTab()
 brls::View* SettingsActivity::createCuratorsTab()
 {
     forgetTabViews();
-    activeTab_ = gLastTab = 1;
+    activeTab_ = 1;
 
     auto* box = tabBox();
     box->addView(note("The curator rows come next. Until then the four curators of config.json are used "
@@ -296,7 +296,7 @@ brls::View* SettingsActivity::createCuratorsTab()
 brls::View* SettingsActivity::createRelaysTab()
 {
     forgetTabViews();
-    activeTab_ = gLastTab = 2;
+    activeTab_ = 2;
 
     auto* box = tabBox();
     box->addView(note("A relay that is off stays in the file. A new list is used at the next start."));

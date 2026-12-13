@@ -69,7 +69,7 @@ private:
     brls::Label* countCurators_ = nullptr;
     std::vector<brls::Box*> rows_;
 
-    int activeTab_ = 2;  // 0 General, 1 Curators, 2 Relays
+    int activeTab_ = 0;  // 0 General, 1 Curators, 2 Relays
     // False once this screen is gone: a pending focus try must not touch it.
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

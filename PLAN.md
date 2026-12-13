@@ -530,9 +530,14 @@ A row:
   press, and the next press leaves the screen. `LEFT` reaches the sidebar too.
 
 `LB` and `RB` move between the tabs from anywhere and put the focus on a row of the new tab, so the
-screen never leaves the viewer in the sidebar. The open tab is remembered between visits, and Relays is
-first, because a viewer who comes to Settings usually comes for a relay. Every change is written at
-once, and a write that fails says so on the status line and in the red box of Home (`Kind::Config`).
+screen never leaves the viewer in the sidebar. The screen opens on the first tab, General. Every change
+is written at once, and a write that fails says so on the status line and in the red box of Home
+(`Kind::Config`).
+
+The sidebar is 170 points wide, not the 410 of the theme: `brls::getStyle().addMetric(
+"brls/tab_frame/sidebar_width", 170.0f)` runs before the frame is made, because the frame takes the
+width when it inflates. Three words do not need a third of the screen, and the rows get the rest. The
+metric is global, so any later `brls::TabFrame` is narrow too; that is the shape this screen wants.
 
 The worker reads the file once, when the screen is built, so a new list is used at the next start.
 The screen says that in its status line.
