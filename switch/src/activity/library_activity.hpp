@@ -81,6 +81,9 @@ private:
     void openSortDropdown();
     // The header button and L: only the starred films, or all of them.
     void toggleFavorites();
+    // Y on Home, which has no header: the Settings screen, which says which
+    // build runs.
+    void openSettings();
 
     static void refreshGrid(const std::shared_ptr<LoadState>& state);
     static void refreshHome(const std::shared_ptr<LoadState>& state);

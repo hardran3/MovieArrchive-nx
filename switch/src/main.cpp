@@ -8,6 +8,7 @@
 #include <memory>
 
 #include "activity/library_activity.hpp"
+#include "core/build_info.hpp"
 #include "core/log.hpp"
 #include "media/cover_cache.hpp"
 #include "media/cover_texture.hpp"
@@ -55,8 +56,11 @@ int main(int argc, char* argv[])
 
     MA_STEP("log init");
     moviearchive::logInit("sdmc:/switch/MovieArchive/moviearchive.log");
-    MA_LOG("start: MovieArchive 0.1 build %s %s (args %d, nxlink socket %d)", __DATE__, __TIME__, argc,
-        nxlinkSocket);
+    // The same stamp the Settings screen shows, so the log and the screen name
+    // one build.
+    MA_LOG("start: MovieArchive %s build %s %s (args %d, nxlink socket %d)",
+        moviearchive::buildinfo::appVersion(), moviearchive::buildinfo::date(),
+        moviearchive::buildinfo::time(), argc, nxlinkSocket);
     installCrashHandler();
 
     const AppletType appletType = appletGetAppletType();

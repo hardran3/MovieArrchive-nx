@@ -35,10 +35,10 @@ In the order a viewer feels it. Each line says why and the first step.
    `edit_text_dialog.hpp`, a text box on the screen, and the app does not use it yet. The filter
    belongs in `LibraryFilter`, so `filterAndSort()` keeps one path and the host test can check it.
    First step: add the word to the filter, then a header button that opens the text box.
-3. **A provable update.** The only build mark today is one log line, `start: MovieArchive 0.1 build
-   <date> <time>`, so "which build is on the card" needs FTP and a read of the log. First step: draw
-   the same stamp small on the Home corner, and add a script that copies the `.nro`, asks the card for
-   its size and prints the sha256 of both copies.
+3. **A provable update.** Half done: the build shows on the Settings screen (`Y` on Home), and the
+   log line and the screen take their words from the same `core/build_info`. Left: a script that
+   copies the `.nro` over FTP, asks the card for its size and prints the sha256 of both copies, so a
+   wrong file cannot pass unseen.
 4. **Tests for the failure paths.** `tests/notice_test.cpp` checks the latch, not the code that
    raises it. First step: a host test where a cover file cannot be made, and one where no relay
    answers, so the line comes from real code.
@@ -176,9 +176,9 @@ Still open (M2b): title search with the on-screen keyboard, `movies.json` on the
 
 **M2 original scope.** `LibraryActivity` with a scrolling grid of `MovieCard`-like cells (cover, title, year, like/zap counts), genre filter, sort menu (latest / A-Z / year / likes / zaps), search with the on-screen keyboard. Cache `movies.json` on SD, incremental `since` scan like `App.tsx`. Gate: build passes, and cached data renders when the network is off.
 
-**M3 Playback.** `ArchiveOrg::resolve()`: from the note URL, get the identifier, call `https://archive.org/metadata/<id>`, pick the best H.264 mp4 (prefer `MPEG4` / `h.264` / `h.264 IA`, height ≤ 720, skip `private`, `512Kb`), fall back to the parsed direct URL. `Player`: libmpv render to a borealis surface, `hwdec=nvtegra`, cache flags, seek/cache tuning per the archive.org research. Controls: play/pause, ±10 s, seek bar, back to close, on-screen title. Gate: build passes and mpv reports `nvtegra` in its log on device (you run this).
+**M3 Playback. DONE.** Proven on the console: a film plays with picture and sound, the overlay shows the title, the bar and the time, and `B` closes it. A YouTube note plays the same way. The notes carry a direct link, so the `archive.org/metadata` step of the first plan was not needed and `ArchiveOrg::resolve()` was never written. The video path is sections 10 and 11; the overlay is section 12.
 
-**M4 Settings.** `SettingsActivity`: curator list with enable toggle, add npub (keyboard + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
+**M4 Settings. STARTED (2026-12-13).** The screen exists: `activity/settings_activity.{hpp,cpp}` shows the version, the build date and time, and the card folder, and Home opens it with `Y` or with a tap on the `Y Settings` hint (section 18). That is the first half of item 3 in section 2. Still to come on this screen: curator list with enable toggle, add npub (text box + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
 
 **M5 Social and zaps.** Read path first (likes, zap totals already in M2). Then, only if D1 is settled: signing with secp256k1 → kind 7 reaction "🍿", LUD-16 + NIP-57 zap request, QR of the invoice, receipt subscription for the "zap confirmed" toast.
 
@@ -474,7 +474,7 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 - New `activity/home_activity.{hpp,cpp}` starts first. `main.cpp` pushes it instead of `LibraryActivity`.
 - New `core/home_sections.{hpp,cpp}` holds the picker and the shelf struct, so the host test can check it without the UI.
 - New `ui/home_grid.{hpp,cpp}`: one `RecyclerCell` per shelf (a title and a row of up to 10 compact `MovieTile`s), on the same `RecyclerFrame`. `getNextFocus` keeps left and right inside the shelf; up and down go to the shelf above or below.
-- `X`, and the floating `X All Movies` hint, push `LibraryActivity`. `B` there goes back to Home, which is the screen below it on the stack.
+- `X`, and the floating `X All Movies` hint, switch to the All Movies mode, which is the same screen. `B` there goes back to Home. `Y`, and the floating `Y Settings` hint, push the Settings screen (section 18).
 - Home shows the detail screen on `A`, as the grid does now. After a film, `B` in the player lands on Home.
 
 ### Milestones
@@ -497,7 +497,21 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 8. **No search.** Home has no search box and the console has no keyboard, so the genre and sort controls on All Movies stay the way to find something.
 9. **The floating hints sit over a cover.** In the lower left they cover part of the third shelf. They fade after 5 s, and they come back on a button press.
 
-## 18. Covers and the grid scroll (2026-12-12)
+## 18. The Settings screen (2026-12-13)
+
+Status: the screen exists and Home opens it with `Y`, or with a tap on the `Y Settings` hint. It has
+not been seen on a console yet.
+
+`activity/settings_activity.{hpp,cpp}` draws a dark screen with one card: the version, the build date
+and time, and the card folder. `core/build_info.{hpp,cpp}` holds those three strings, so the first
+line of the log and the screen cannot disagree about which `.nro` runs. The screen takes the focus
+itself and hides the focus highlight, so `B` is the only button it needs.
+
+No list changes the app yet. The rest of M4 in section 8 comes here: the curator list, the relay
+list, and the cache size with a clear button. Each of them must say on the screen when it fails, as
+section 16 does for the files.
+
+## 19. Covers and the grid scroll (2026-12-12)
 
 The cover grid was jerky on a long scroll. This is where it ended up, and what is still open.
 
@@ -516,11 +530,11 @@ Cost of one cover, measured on the Switch with the logs of this work:
 1. `src/media/cover_texture.{hpp,cpp}`: one worker thread reads, decodes and cuts each cover to 2:3 at 270x405, and the draw thread only makes the picture from the ready pixels. `MovieTile` asks for its texture each frame, because `MovieGridDataSource` has no hook for a row that scrolls in.
 2. Decode with libjpeg at 1/2, 1/4 or 1/8 of the size (`scale_num` / `scale_denom`). This was the biggest win. stb is the fallback for files that are not JPEG.
 3. Small copies on the card: `covers/small/<name>.jpg`, 270x405, JPEG quality 88, about 20 KB. `CoverCache` makes one with `covertexture::ensureSmall()` right after it saves a new cover. `decode()` reads the small copy when it is there, and writes it when it is missing, so a big cover is decoded once ever. Covers already on the card got theirs on their first look.
-4. Upload batches (see section 20, item 5): all ready covers travel in one command list. `pump()` gathers them first: a batch leaves when three are ready, or after 120 ms for the first one.
-5. The batch does not wait for the chip any more (section 20, item 6). Copies go on the drawing queue, so the next draw already sees them.
+4. Upload batches (see section 21, item 5): all ready covers travel in one command list. `pump()` gathers them first: a batch leaves when three are ready, or after 120 ms for the first one.
+5. The batch does not wait for the chip any more (section 21, item 6). Copies go on the drawing queue, so the next draw already sees them.
 6. Picture limit 400, and read ahead: `MovieGridDataSource::cellForRow` calls `covertexture::prefetchRow()` for the rows just before and after. Prefetched covers wait behind the covers that are on screen, at most 28 of them.
 7. A label only lays out its text again when the text changed. Row fill was 20 to 84 ms, partly text layout.
-8. Held-button repeat is a setting now (section 20, item 5, `setRepeatTiming()`): the grid uses 700 ms, then one row each 260 ms. The genre list, the sort list and the player set the normal 250 / 100.
+8. Held-button repeat is a setting now (section 21, item 5, `setRepeatTiming()`): the grid uses 700 ms, then one row each 260 ms. The genre list, the sort list and the player set the normal 250 / 100.
 9. The decode thread is made with `new` and joined on the way out. libnx has no thread detach, so `detach()` throws; and without the join the thread used the static objects of `cover_texture.cpp` after they were destroyed, which broke the app on exit (Atmosphere `2001-0106`, user break). `main` calls `covertexture::shutdown()` after the main loop.
 
 The timing logs of this work are removed again. What is left in the log: `cover: decode thread started` and `stopped`, `cover: cannot start the decode thread`, `cover: dropped old pictures, N held`, `cover: cannot make a small copy of ...`.
@@ -534,7 +548,7 @@ The timing logs of this work are removed again. What is left in the log: `cover:
 5. Smaller covers (216 wide = 280 KB) would let more of them stay in memory, at a cost in sharpness.
 6. `MovieTile::draw` calls `covertexture::pump()` for each tile. One call for each frame would be cleaner; it is cheap now, so this is tidying only.
 
-## 19. YouTube playback (2026-12-12)
+## 20. YouTube playback (2026-12-12)
 
 Status: built and confirmed on the console (build 09:29): a note plays with picture and sound.
 The paragraphs keep the order of the work, because each one explains a rule in `media/curl_stream.cpp`.
@@ -653,7 +667,7 @@ Two older sentences in this section are out of date. mpv plays the sound through
 
 Done since the review: the fixed ring block (`ByteRing` in `curl_stream.cpp`: 34 MiB, allocated once when the stream opens, a trim moves an index and copies nothing) in place of the growing vector, and the height limit on the progressive picker. Still open: a host test for the stream itself.
 
-## 20. The copies of borealis (2026-12-12)
+## 21. The copies of borealis (2026-12-12)
 
 `switch/library/borealis` is a normal part of the tree, not a submodule we pull. If it is ever updated, these six changes must go back in. Items 1 to 4 are for the cover grid, 5 and 6 for the picture upload.
 
@@ -687,7 +701,7 @@ A moved-to row was only scrolled to the top of the window when the frame had to 
     }
 ```
 
-## 21. Faults found and fixed, and the log
+## 22. Faults found and fixed, and the log
 
 The log is the first place to look, and each fault below was found by a log line or by a screen that
 said nothing. A fix is never complete until the reason is in the log and the screen says what went
@@ -743,7 +757,7 @@ Coming back from a detail screen reloaded the covers, and `reloadData()` puts th
 
 `ui/input.hpp` holds `anyControllerInput()` and `kStickMoved` (0.35). The home hints and the player popup both call it, so a button the screen has no action for counts as input in both places, and the stick threshold lives in one line.
 
-## 22. Risks
+## 23. Risks
 
 1. **mpv inside borealis.** Settled (section 10): mpv draws straight into the framebuffer that borealis presents, and the UI draws on top. A focused borealis view paints its own highlight over itself, so a full screen view needs `setHideHighlight(true)`. Keep that in mind for every new full screen view.
 2. **Our mpv is our own build.** Stock `switch-libmpv` has no deko3d output and no audio. The build comes from averne's fork through `switch/build-mpv.sh`, which needs meson, waf and the devkitPro ports (decision D3). A portlibs update can break it.

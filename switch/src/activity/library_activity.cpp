@@ -1,5 +1,7 @@
 #include "activity/library_activity.hpp"
 
+#include "activity/settings_activity.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -313,8 +315,9 @@ brls::View* LibraryActivity::createContentView()
     createHomeView(root);
     startHintTicker(state_);
 
-    // X on Home opens All Movies, where X picks the genre; Y and L are All
-    // Movies only. B comes back from All Movies and does nothing on Home.
+    // X on Home opens All Movies, where X picks the genre; L is All Movies only.
+    // Y is Sort there and Settings on Home, which has no header of its own. B
+    // comes back from All Movies and does nothing on Home.
     root->registerAction("All Movies", brls::BUTTON_X, [this](brls::View*) {
         if (state_ != nullptr && state_->homeMode) {
             showMode(false);
@@ -324,8 +327,12 @@ brls::View* LibraryActivity::createContentView()
         return true;
     });
     root->registerAction("Sort", brls::BUTTON_Y, [this](brls::View*) {
-        if (state_ == nullptr || state_->homeMode)
+        if (state_ == nullptr)
             return false;
+        if (state_->homeMode) {
+            openSettings();
+            return true;
+        }
         openSortDropdown();
         return true;
     });
@@ -349,6 +356,11 @@ brls::View* LibraryActivity::createContentView()
     loadCachedLibrary();
     startLoad();
     return root;
+}
+
+void LibraryActivity::openSettings()
+{
+    brls::Application::pushActivity(new SettingsActivity());
 }
 
 void LibraryActivity::createHomeView(brls::Box* root)
@@ -407,6 +419,17 @@ void LibraryActivity::createHomeView(brls::Box* root)
             return;
         }
         showMode(false);
+    }));
+    hints->addView(makeHintButton("switch_button_y", "Settings", nullptr, [this]() {
+        // The same rule as All Movies: a tap on the faded box only brings it
+        // back, so a stray touch over a cover never changes the screen.
+        if (state_ == nullptr)
+            return;
+        if (state_->hintsAlpha < 0.5f) {
+            pokeHints(state_);
+            return;
+        }
+        openSettings();
     }));
     home->addView(hints);
     state_->hints = hints;
