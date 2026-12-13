@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,9 @@ namespace moviearchive {
 // at the next start. The curator list joins it at the next milestone (`nostr.md`).
 class SettingsActivity : public brls::Activity {
 public:
+    SettingsActivity() = default;
+    ~SettingsActivity() override;
+
     brls::View* createContentView() override;
     void onContentAvailable() override;
 
@@ -34,6 +38,9 @@ private:
     void save();
     void setStatus(const std::string& text, bool bad);
     void updateCount();
+    // The rows are not in the tree on the first frame, so the focus answers only
+    // a frame or two later. Asks again until a row holds it.
+    void focusFirstRow(int attempt);
 
     config::Config config_;
     std::string configError_;
@@ -42,6 +49,8 @@ private:
     brls::Label* status_ = nullptr;
     brls::View* rootView_ = nullptr;
     std::vector<brls::Box*> rows_;
+    // False once this screen is gone: a pending focus try must not touch it.
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 }  // namespace moviearchive

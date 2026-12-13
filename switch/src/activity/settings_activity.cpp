@@ -193,12 +193,44 @@ brls::View* SettingsActivity::createContentView()
     return root;
 }
 
+SettingsActivity::~SettingsActivity()
+{
+    *alive_ = false;
+}
+
 void SettingsActivity::onContentAvailable()
 {
-    if (!rows_.empty())
-        brls::Application::giveFocus(rows_.front());
-    else if (rootView_ != nullptr)
-        brls::Application::giveFocus(rootView_);
+    focusFirstRow(0);
+}
+
+void SettingsActivity::focusFirstRow(int attempt)
+{
+    if (rows_.empty()) {
+        if (rootView_ != nullptr)
+            brls::Application::giveFocus(rootView_);
+        return;
+    }
+
+    brls::Application::giveFocus(rows_.front());
+    if (brls::Application::getCurrentFocus() == rows_.front()) {
+        MA_LOG("settings: focus on the first row");
+        return;
+    }
+
+    // The frame that holds the rows sets its content in its first layout, one
+    // frame after this screen asks. So the request is made again until it lands,
+    // as the Home shelves do.
+    if (attempt >= 5) {
+        MA_LOG("settings: no row took the focus after %d tries", attempt);
+        return;
+    }
+
+    const std::shared_ptr<bool> alive = alive_;
+    brls::delay(60, [this, alive, attempt]() {
+        if (!*alive)
+            return;
+        focusFirstRow(attempt + 1);
+    });
 }
 
 void SettingsActivity::buildRows(size_t focusIndex)

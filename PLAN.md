@@ -521,6 +521,17 @@ One row for each relay, with `On` or `Off` on the right, and `5 relays, 5 on` be
 The worker reads the file once, when the screen is built, so a new list is used at the next start.
 The screen says that in its status line.
 
+Two things the console showed on 2026-12-13:
+
+- The rows did not take the focus when the screen opened; the first press of `RB` did it. The frame
+  that holds the rows sets its content in its first layout, one frame after the screen asks, so
+  `focusFirstRow()` now asks again for up to five frames, one each 60 ms, as the Home shelves do.
+- The screen becomes tabbed, because two lists and the build stamp do not fit one screen: `General` (the
+  build stamp, the counts, `Read the lists from the card`, `Reset the lists to the defaults`),
+  `Curators` and `Relays`, on a `brls::TabFrame` with the names in a sidebar. `LB` and `RB` move the
+  tab, `LEFT` from a row reaches the sidebar, and the tab that was open last opens first. The plan and
+  the key list are in `nostr.md` section 4, milestone 2b.
+
 The curator list comes next (milestone 3 of `nostr.md`), then the cache size with a clear button. Each
 of them must say on the screen when it fails, as section 16 does for the files.
 

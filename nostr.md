@@ -75,30 +75,40 @@ the old file (`PLAN.md` section 15). Path `sdmc:/switch/MovieArchive/config.json
 
 ## 4. The Settings screen
 
-The screen already exists (`activity/settings_activity.cpp`, `PLAN.md` section 18) and shows the build.
-It becomes a list of rows on a `brls::ScrollingFrame`, three groups:
+The screen exists (`activity/settings_activity.{hpp,cpp}`, `PLAN.md` section 18) and the relay rows
+are on it. Two lists and the build stamp under them do not fit one screen, and the relay rows already
+fill it, so the screen becomes tabbed.
 
-1. **Curators.** One row per curator: the name (or the first 12 and last 6 characters of the npub),
+### The tabs
+
+`brls::TabFrame`: a sidebar on the left with the three tab names, one list on the right. Only the open
+tab is in memory, so the two lists never draw at once.
+
+1. **General.** Read-only lines, and the two actions that touch a whole list:
+   - the version, the build date and time, and the card folder;
+   - `Curators: 4, 4 on` and `Relays: 5, 4 on`;
+   - `Read the lists from the card` — this is the `RB` of the relay screen today, and it is how a list
+     edited over FTP gets in without a restart;
+   - `Reset the lists to the defaults` — asks first, and touches both lists.
+2. **Curators.** One row per curator: the name (or the first 12 and the last 6 characters of the npub),
    the npub in small grey text, and `On` or `Off`.
-2. **Relays.** One row per relay: the host, a small `on`/`off` word, and a `home` mark for a relay that
-   came from a curator's own list rather than from our list.
-3. **Build.** The version, the build stamp and the folder, as today.
+3. **Relays.** One row per relay: the url, `On` or `Off`, and later a `home` mark for a relay that came
+   from a curator's own list rather than from our list.
 
-Buttons, on the row that has the focus:
+`LB` and `RB` move between the tabs from anywhere on the screen, and `LEFT` from a row reaches the
+sidebar, which is the borealis way. The tab that opens first is the one that was open last, so a
+viewer who comes to fix a relay lands on Relays.
 
-- `A` turns the row on or off. A relay or curator that is off stays in the file, so it is easy to bring
-  back.
-- `X` removes the row, with `brls::Dialog` "Remove `<url>`?" and yes/no. The four defaults and the
-  first five relays can always come back with `LB`.
-- `LB` resets the list to the defaults of `nostr/defaults.cpp` (`Reset the relays`, `Reset the
-  curators`).
-- `RB` on the relay group: "Add the curators' outbox relays now" (section 5). It logs how many came
-  from how many curators and shows a short line when a curator has no list.
-- `Y` on a group: add an entry by text (`brls::EditTextDialog`), with a check. An npub must be 63
-  characters and must decode (`npubToHex()`), a relay must start with `wss://` and must not already be
-  in the list. A bad entry says why and keeps the box open.
-- `B` goes back. A change saves `config.json` at once, and a failed save puts `Kind::Save` in the red
-  box, as a failed `state.json` write does today.
+### The keys
+
+- `A` turns the focused row on or off, or runs the action of a General row. An entry that is off stays
+  in the file, so it is easy to bring back.
+- `X` removes the focused row, after a `brls::Dialog` question.
+- `Y` adds an entry by text (`brls::EditTextDialog`), with a check. An npub must be 63 characters and
+  must decode (`npubToHex()`), a relay must start with `wss://` and must not already be in the list. A
+  bad entry says why and keeps the box open. This waits for the keyboard (milestone 6).
+- `B` goes back. A change saves `config.json` at once, and a failed save puts `Kind::Config` in the red
+  box of Home, which is what the relay rows do today.
 
 Two rules from `PLAN.md` hold here as well: the screen must not take the focus from a list it does not
 own, and every failure says so on the screen, not only in the log.
@@ -180,6 +190,13 @@ Each one builds and can be checked on the console alone. One commit each.
    line: `config: loaded 5 relays (5 on), 4 curators (4 on), 0 outbox lists`. The card check, once the
    `.nro` runs: `config.json` appears under `sdmc:/switch/MovieArchive/`, and the log names what it
    loaded.
+2b. **The tabs. NEXT (2026-12-13).** `brls::TabFrame` with General, Curators and Relays. The relay rows
+   move to their own tab without a change of behaviour; `Read the lists from the card` and `Reset` move
+   to General; `LB` and `RB` switch tabs, and the tab that was open last opens first. The Curators tab
+   starts empty with one line, `No curator yet. Y adds one.`, so the three tabs exist at once. Check on
+   the console: the screen opens with a row focused, `LB` and `RB` move the tab and keep the focus on a
+   row, and a relay is still turned on and off with `A`.
+
 2. **The relay list on Settings. DONE (2026-12-13).** One row for each relay on
    `brls::ScrollingFrame`, with `On` or `Off` and the count beside the title. `A` turns a relay on or
    off, `X` removes it after a question, `LB` puts the five defaults back after a question, `RB` reads
@@ -199,6 +216,20 @@ Each one builds and can be checked on the console alone. One commit each.
    this app. `Reload the lists from the card` comes with milestone 2 instead, because it needs no
    keyboard.
 7. **Docs**: `PLAN.md` section 18 and the milestones, and this file, updated with what the device showed.
+
+## 7b. Where to go from here
+
+Found on the console on 2026-12-13, in the order the work should take:
+
+1. **The focus at open.** The relay rows did not take the focus when the screen opened; the first press
+   of `RB` gave it. The frame that holds the rows sets its content in its first layout, one frame after
+   the screen asks, so the screen now asks again for up to five frames, as the Home shelves do. Fixed
+   with milestone 2; the console check is a fresh open with no button pressed.
+2. **The tabs (2b).** Small, and it is what makes the curator tab possible without a crowded screen.
+3. **The curator rows (3).** The same pattern as the relay rows, so it is quick after 2b.
+4. **The outbox step (4).** The first milestone that changes what the app fetches, and the one that
+   finds notes the five seeds never had.
+5. **The relay health (5),** then typing (6).
 
 ## 8. Tests (host)
 
