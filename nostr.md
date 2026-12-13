@@ -1,0 +1,218 @@
+# Nostr relays and curators: plan (2026-12-13)
+
+Goal: the relays and the curators live on the Settings screen, not in the code. Each curator's own
+outbox relays (NIP-65) join the check, so a note on a curator's home relay is found. A relay that does
+not answer is skipped for a while, and it is never skipped for ever.
+
+This file holds the plan. `PLAN.md` stays the index: section 18 is the Settings screen, section 2 is
+the order of work.
+
+## 1. What the web version does
+
+Read from `movie-archive/src/services/nostr.ts` (line numbers of the copy in this tree).
+
+- **Seeds.** `RELAYS` (line 15) is five relays: `relay.damus.io`, `relay.primal.net`, `nos.lol`,
+  `nostr.mom`, `nostr.land`. `DEFAULT_NPUBS` (line 24) is four curators.
+- **Phase 1, discovery** (line 197): one fetch from the seeds for kinds `[0, 10002]` of every curator.
+  A kind `0` gives the name. A kind `10002` is the curator's relay list (NIP-65).
+- **Outbox rule** (line 209): keep a tag `["r", url]` when it has no third part **or** the third part
+  is `write`. Drop the trailing `/`, keep only `wss://`, and drop `nostr.band`. Save the list per
+  pubkey in `localStorage` under `movie_archive_relay_cache`, and probe each relay.
+- **Phase 2** (line 237) fetches the notes from the seeds **and** the curator relays.
+- **Relay health** (line 54): `relayHealth` holds `{failures, lastAttempt}` per relay. Three failures
+  and the relay is out. Backoff after each try: 30 s, then 5 min, then 30 min. One success deletes the
+  record. `getHealthyRelays()` filters the list before every fetch, and `probeRelay()` tries a relay
+  alone on boot.
+- **Publish** (line 487) reads kind `10002` again for the `read` markers. We are read-only (decision
+  D1 in `PLAN.md`), so we do not need that part.
+
+## 2. What our app does now
+
+- Relays and curators are compiled in: `nostr/defaults.cpp` holds the same five relays and four npubs,
+  and `library_activity.cpp` `runWorker()` turns the npubs into hex keys there. No screen changes them.
+  `nostr/defaults.hpp` says "same as the TypeScript app", and the two have not parted yet.
+- There is no config file. The files on the card are `library.json`, `state.json`, `covers/`,
+  `moviearchive.log` and `boot.txt` (`PLAN.md` section 1).
+- Kind `10002` is read **nowhere** (`10002` does not appear in `switch/src`), so a note that only sits
+  on a curator's own relay is invisible today.
+- A fetch walks the relay list one relay at a time (`nostr_service.cpp`, `fetchNotes` and
+  `fetchByFilter`). A relay that is down costs a wait inside `mbedtls_net_connect`
+  (`relay_client.cpp` line 180), which has **no timeout**; only reads have `mbedtls_ssl_conf_read_timeout`
+  (`ioTimeoutMs`, 500 ms from `runWorker`). With five relays that is a few seconds; with fifteen it is
+  a minute.
+- `relaysAnswered` counts the relays that connected, and `runWorker()` already puts "The relays did not
+  answer" in the red box when the count is 0. A relay that fails while another answers says nothing.
+
+## 3. The config file
+
+New `core/config.{hpp,cpp}`, host tested, written through `safewrite::writeText()` so a cut write keeps
+the old file (`PLAN.md` section 15). Path `sdmc:/switch/MovieArchive/config.json`.
+
+```json
+{
+  "version": 1,
+  "relays": [ { "url": "wss://relay.damus.io", "on": true } ],
+  "curators": [ { "npub": "npub1...", "on": true, "name": "KinoStr" } ],
+  "outbox": [ { "pubkey": "<hex>", "relays": [ "wss://..." ], "savedAt": 1765670400 } ]
+}
+```
+
+- A file that is missing or broken falls back to `defaultRelays()` and `defaultNpubs()`, and says so in
+  the log. The same file is written on the next change, so the fallback is not passed on as an empty
+  list.
+- A list that holds no entry with `on: true` is refused when it is saved: the screen says "Keep one
+  relay on", because an empty relay list would look like the network is down.
+- `name` is the curator's kind `0` name, filled the first time the profile is seen. It saves a JSON
+  parse on the Settings screen and gives the row a title.
+- The outbox cache goes here and not in a third file. It is refreshed when it is older than 7 days or
+  when the curator list changes.
+- Relay health does **not** go on the card. It lives in memory for the run (`core/relay_health`), so a
+  failing relay costs no card write, and a new start gives it one more try.
+
+## 4. The Settings screen
+
+The screen already exists (`activity/settings_activity.cpp`, `PLAN.md` section 18) and shows the build.
+It becomes a list of rows on a `brls::ScrollingFrame`, three groups:
+
+1. **Curators.** One row per curator: the name (or the first 12 and last 6 characters of the npub),
+   the npub in small grey text, and `On` or `Off`.
+2. **Relays.** One row per relay: the host, a small `on`/`off` word, and a `home` mark for a relay that
+   came from a curator's own list rather than from our list.
+3. **Build.** The version, the build stamp and the folder, as today.
+
+Buttons, on the row that has the focus:
+
+- `A` turns the row on or off. A relay or curator that is off stays in the file, so it is easy to bring
+  back.
+- `X` removes the row, with `brls::Dialog` "Remove `<url>`?" and yes/no. The four defaults and the
+  first five relays can always come back with `LB`.
+- `LB` resets the list to the defaults of `nostr/defaults.cpp` (`Reset the relays`, `Reset the
+  curators`).
+- `RB` on the relay group: "Add the curators' outbox relays now" (section 5). It logs how many came
+  from how many curators and shows a short line when a curator has no list.
+- `Y` on a group: add an entry by text (`brls::EditTextDialog`), with a check. An npub must be 63
+  characters and must decode (`npubToHex()`), a relay must start with `wss://` and must not already be
+  in the list. A bad entry says why and keeps the box open.
+- `B` goes back. A change saves `config.json` at once, and a failed save puts `Kind::Save` in the red
+  box, as a failed `state.json` write does today.
+
+Two rules from `PLAN.md` hold here as well: the screen must not take the focus from a list it does not
+own, and every failure says so on the screen, not only in the log.
+
+**Typing is the weak point.** An npub is 63 characters. `brls::EditTextDialog` exists in our borealis
+copy, but how it takes keys on the Switch is not proven here: there is no `KeyboardView` in
+`library/include/borealis/views/`, and libnx `swkbd` has to be checked in title-override mode. So the
+usual way in must not be typing:
+
+- the card file is the main door: `config.json` is plain JSON, and a person can edit it over FTP;
+- the Settings screen gets `Reload the lists from the card` (a `brls::Dialog` row), which reads the
+  file again without a restart;
+- typing is built last, after one small test on the console (`swkbdShow` in this app).
+
+## 5. Outbox relays (NIP-65, the `write` markers)
+
+One new step before the library fetch, in `runWorker()`:
+
+1. Build the enabled curator keys from the config (not from `defaultNpubs()`).
+2. Ask the enabled relays for kind `10002` of those keys, with `fetchNotes(pubkeys, {10002}, 0,
+   options)`.
+3. Pick each curator's relays with the web rule: tag `["r", url]` with no third part or `write`, strip
+   the trailing `/`, keep `wss://` only, drop `nostr.band`, drop a relay we already have.
+4. Save the result in `config.json` under `outbox` with `savedAt`, and use it while it is under 7 days
+   old, so a normal start opens no extra connection.
+5. The check list is the enabled relays first, then the outbox relays, capped at **12** in total. The
+   cap keeps the serial walk inside a few seconds. The log says what was dropped: `relays: 4 ours, 5
+   from curators, 3 over the cap left out`.
+6. Pass the list in `FetchOptions::relays` to `fetchLibrary()` and `fetchSocialStats()`. Nothing in
+   `nostr_service` changes for this: empty means the defaults today, so the defaults move to the config
+   and the service keeps its rule.
+7. A curator with no `10002` gets one log line and the seeds only. A relay list that arrives empty is
+   not cached, so the next start tries again.
+8. The `offline` file stops all of this as it stops the rest of the network work.
+
+`library.json` keeps what the old relays gave us. `merge()` never drops a note, so turning a relay off
+does not empty the shelves; a note leaves only when it is unseen for a full refresh's worth of time,
+which is a separate question (open, section 9).
+
+## 6. Unresponsive relays
+
+Two parts: a timeout, and a memory of failures.
+
+**The timeout.** `mbedtls_net_connect` has none. `RelayOptions` gets `connectTimeoutMs` (4000), and the
+socket is set with `mbedtls_net_set_nonblock` plus a wait with `poll` (or `fcntl` O_NONBLOCK), so a
+dead host cannot hold the worker. On a timeout the log says `relay: connect timeout after 4000 ms`, and
+the relay counts as a failure.
+
+**The memory.** New `core/relay_health.{hpp,cpp}`, a plain table with no threads, so the host test can
+drive it with a fake clock:
+
+- `bool healthy(const std::string& url, int64_t nowMs)`
+- `void failed(const std::string& url, int64_t nowMs)`
+- `void ok(const std::string& url)`
+- Same numbers as the web app, so behaviour does not surprise anyone who knows it: three failures and
+  the relay is out; the waits are 30 s, 5 min and 30 min; one success clears the row.
+- The table is one object per run, held by `LibraryActivity` and handed to `runWorker()`. It is not
+  written to the card.
+
+**What the viewer sees.**
+
+- The relay group of the Settings screen shows a count: `5 relays, 1 skipped for 4 min`.
+- A relay that fails while another answers does **not** raise the red box: the refresh worked. The
+  skipped relay is a line in the log and a mark in Settings.
+- The red box stays for "no relay answered" (`notice::Kind::Refresh`), as today.
+- The social pass walks the same list, so a dead relay is not paid for 12 times. That is the main gain
+  on a slow start.
+
+## 7. Milestones
+
+Each one builds and can be checked on the console alone. One commit each.
+
+1. **`core/config`**: load, save, defaults, one entry per list, `RelayHealth` out of it. A test that
+   reads a good file, a broken file and a missing file. `runWorker()` takes its relays and keys from
+   the config. Nothing on the screen yet. Check: the log shows `config: 5 relays, 4 curators`, and a
+   `config.json` appears on the card.
+2. **The relay list on Settings**: rows, `A` on/off, `X` remove with a confirm, `LB` reset, and a line
+   that shows how many relays are on. The worker uses the config list.
+3. **The curator list on Settings**: the same, plus the name from the profiles when there is one, and
+   `Reset the curators`.
+4. **Outbox**: the kind `10002` step, the cache, the cap and the log lines. Check: a curator whose
+   notes are not on the seeds shows up after the step; the log names the relay that answered.
+5. **Unresponsive relays**: `connectTimeoutMs`, `core/relay_health` with its test, the skip in the
+   lists, the Settings count. Check: pull the network cable out and look at a start; the refresh should
+   take about 4 s per dead relay once, then skip it.
+6. **Typing an entry** (`EditTextDialog` or a letter grid), only after the software keyboard works in
+   this app. `Reload the lists from the card` comes with milestone 2 instead, because it needs no
+   keyboard.
+7. **Docs**: `PLAN.md` section 18 and the milestones, and this file, updated with what the device showed.
+
+## 8. Tests (host)
+
+- `tests/config_test.cpp`: round trip, a broken file (falls back to defaults), a missing file, an
+  unknown field kept or dropped, an `npub` that does not decode, a relay that is not `wss://`, and a
+  save that leaves the old file in place when the write fails.
+- `tests/relay_health_test.cpp`: two failures still healthy, three failures out, the wait of 30 s, then
+  5 min, then 30 min, a success clears the row, a second relay does not touch the first.
+- `tests/outbox_test.cpp`: a `10002` content with `["r", url]`, `["r", url, "write"]`,
+  `["r", url, "read"]`, a trailing `/`, a `ws://` url, a `nostr.band` url, and an empty list. The
+  picker is a pure function in `core/` so the test needs no network.
+- `tests/run_tests.sh` lists the new sources by hand (CMake globs, the test script does not).
+
+## 9. Risks and open questions
+
+1. **Typing on the console.** `swkbd` in title-override mode is unproven here. Until it works, a new
+   curator or relay comes from the card file. That is why the card reload comes first.
+2. **More relays, more time.** The walk is serial. The cap of 12 keeps a start near 5 s when the
+   relays answer. Parallel connections would be the real fix; it needs one thread per relay and the
+   `relay_client` is blocking on purpose.
+3. **A relay that answers but lies.** A relay that connects and sends nothing is not a failure today;
+   `pageIdleTimeoutMs` (8 s) ends it. It gets no failure mark, so it is paid for again at the social
+   pass. Consider counting an idle timeout as a failure (open).
+4. **Notes from a relay that leaves the list.** `library.json` keeps them, so the shelves do not empty.
+   The other side is that nothing removes a note that no relay has any more. A "clear the cache" row
+   is still open in M4.
+5. **Two curators on one relay, one curator on none.** The union solves the first; the log line solves
+   the second, but the viewer sees nothing on the screen. Consider a small "curator has no relay list"
+   note in Settings (open).
+6. **The defaults drift.** `nostr/defaults.cpp` says it copies the TypeScript app. Once the config file
+   exists, the defaults are only a first start. Keep them in one place and say in the file that they
+   are a copy (open).
