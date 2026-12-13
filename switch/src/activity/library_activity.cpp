@@ -50,6 +50,19 @@ const char* sortLabel(SortOption option)
 // so now and then we ask for everything again.
 constexpr int64_t kFullRefreshSeconds = 7 * 24 * 3600;
 
+// The library keeps a profile together with its time; the cache file keeps the raw
+// content only. This is the way from the file to the library.
+std::map<std::string, nostr::Profile> profilesForLibrary(const std::map<std::string, std::string>& saved)
+{
+    std::map<std::string, nostr::Profile> profiles;
+    for (const auto& [pubkey, content] : saved) {
+        nostr::Profile profile;
+        profile.content = content;
+        profiles[pubkey] = profile;
+    }
+    return profiles;
+}
+
 // Holding up or down moves one row each 260 ms. A row needs about 120 ms of
 // work for its seven covers, and the pictures are sent to the graphics chip a
 // few at a time, so this keeps the grid close to the pictures.
@@ -365,8 +378,10 @@ void LibraryActivity::openSettings()
     // The curator names come from the profiles that are in memory already, so the
     // screen needs no parse of the library file.
     std::map<std::string, std::string> profiles;
-    if (state_ != nullptr && state_->library != nullptr)
-        profiles = state_->library->profiles;
+    if (state_ != nullptr && state_->library != nullptr) {
+        for (const auto& [pubkey, profile] : state_->library->profiles)
+            profiles[pubkey] = profile.content;
+    }
     brls::Application::pushActivity(new SettingsActivity(std::move(profiles)));
 }
 
@@ -1006,14 +1021,14 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
 
     // The profiles live on the metadata relays, so they are asked for there before
     // the notes. The library keeps them even when the note relays have none.
-    std::map<std::string, std::string> profiles;
+    std::map<std::string, nostr::Profile> profiles;
     if (!metaPlan.relays.empty() && !state->cancelled) {
         MA_STEP("worker: profiles");
         nostr::FetchOptions profileOptions = options;
         profileOptions.relays = metaPlan.relays;
         for (const auto& event : service.fetchNotes(pubkeys, { 0 }, 0, profileOptions)) {
-            if (event.kind == 0 && !event.content.empty())
-                profiles[event.pubkey] = event.content;
+            if (event.kind == 0)
+                nostr::rememberProfile(profiles, event);
         }
         MA_LOG("profiles: %zu of %zu curators have one", profiles.size(), pubkeys.size());
     }
@@ -1039,7 +1054,8 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     // Merge, so a start that brings four notes keeps the other 525.
     librarycache::Snapshot snapshot;
     snapshot.movies = fetched.movies;
-    snapshot.profiles = fetched.profiles;
+    for (const auto& [pubkey, profile] : fetched.profiles)
+        snapshot.profiles[pubkey] = profile.content;
     if (fullRefresh) {
         snapshot.newestNote = librarycache::newestCreatedAt(snapshot.movies);
     } else {
@@ -1056,7 +1072,7 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
 
     auto library = std::make_shared<nostr::Library>();
     library->movies = snapshot.movies;
-    library->profiles = snapshot.profiles;
+    library->profiles = profilesForLibrary(snapshot.profiles);
 
     MA_STEP("worker: post library");
     brls::sync([state, library]() {
@@ -1078,7 +1094,10 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     MA_STEP("worker: social fetch");
     nostr::FetchOptions socialOptions = options;
     socialOptions.pageIdleTimeoutMs = 4000;
-    const auto stats = service.fetchSocialStats(ids, socialOptions);
+    // A late reply is still a reply, and the batch stays small so a relay does not
+    // cut the answer short. The TypeScript app uses 20 and a 2 s linger.
+    socialOptions.lingerMs = 1000;
+    const auto stats = service.fetchSocialStats(ids, socialOptions, 25);
     MA_LOG("social: %zu movies have interactions", stats.size());
     if (state->cancelled)
         return;
@@ -1121,7 +1140,7 @@ void LibraryActivity::loadCachedLibrary()
 
     auto library = std::make_shared<nostr::Library>();
     library->movies = snapshot.movies;
-    library->profiles = snapshot.profiles;
+    library->profiles = profilesForLibrary(snapshot.profiles);
 
     state_->library = library;
     state_->cached = snapshot;

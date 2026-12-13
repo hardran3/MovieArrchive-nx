@@ -210,6 +210,19 @@ Loaded load(const std::string& path)
         }
     }
 
+    // A metadata relay that the file does not name is still a default: that list
+    // has no rows on the Settings screen, so an older file must not hide a relay
+    // that the app now knows to ask.
+    for (const auto& url : nostr::defaultMetadataRelays()) {
+        bool named = false;
+        for (const auto& relay : config.metadata) {
+            if (relay.url == url)
+                named = true;
+        }
+        if (!named)
+            config.metadata.push_back(Relay { url, true });
+    }
+
     tidy(config);
     if (config.relays.empty()) {
         out.error = "the file names no relay";

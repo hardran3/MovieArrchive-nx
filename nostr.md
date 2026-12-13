@@ -278,6 +278,33 @@ Found on the console on 2026-12-13, in the order the work should take:
    finds notes the five seeds never had.
 5. **The relay health (5),** then typing (6).
 
+## 7c. After the code review (2026-12-13)
+
+Five differences from the web app, all in one build:
+
+1. **The newest profile wins.** `nostr::Profile` keeps the raw kind 0 content and its
+   `created_at`, and `rememberProfile()` keeps the newer copy. Before this, the events
+   arrive newest first and the last write was the oldest copy, so a slow relay could
+   put an old name back.
+2. **One socket per relay for the run.** `NostrService::pool_` keeps a `RelayClient`
+   per relay and `acquire()`/`drop()` manage it. The social pass used to open a new
+   TLS connection for every relay of every batch: 11 batches × 12 relays on the card.
+3. **All relays at once in `fetchByFilter()`.** One REQ to every relay, then read
+   every socket until EOSE, the idle limit or `requestTimeoutMs` (15 s). A slow relay
+   holds only itself. `lingerMs` (1000 for the social pass) keeps reading after the
+   first EOSE, and the batch is 25 ids instead of 50.
+4. **The handshake sends `Origin: https://moviearchive.local`.** A test from the
+   computer with and without it: `nos.lol` answered `101` both ways, and
+   `relay.damus.io` and `relay.primal.net` answered a normal `200` page both ways. So
+   the header does not explain the three refusals on the console, and the next thing
+   to look at is the relay's own limit for the console's address.
+5. **A metadata relay that the file does not name is added** from the defaults when
+   the file is loaded, so a `config.json` from a build with two metadata relays gets
+   the third one without a hand edit.
+
+Also: `until` steps back one second when a full page shares one timestamp, like the
+web app, instead of stopping.
+
 ## 8. Tests (host)
 
 - `tests/config_test.cpp`: round trip, a broken file (falls back to defaults), a missing file, an

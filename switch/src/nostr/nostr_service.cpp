@@ -3,7 +3,9 @@
 #include <json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <set>
+#include <thread>
 
 #include "core/movie_parser.hpp"
 #include "nostr/defaults.hpp"
@@ -25,56 +27,57 @@ bool stopped(const FetchOptions& options)
     return options.isCancelled && options.isCancelled();
 }
 
-// One connect, one REQ, read until EOSE or silence. Returns the notes it saw.
-std::vector<NostrEvent> collectFromRelay(const std::string& relayUrl, const Filter& filter,
-    const FetchOptions& options, const std::string& subId, bool& alive)
+int64_t nowMs()
 {
-    std::vector<NostrEvent> events;
-    alive = false;
-
-    if (stopped(options))
-        return events;
-
-    RelayClient client;
-    if (!client.connect(relayUrl, options.relay)) {
-        logLine(options, relayUrl + ": " + client.lastError());
-        return events;
-    }
-    alive = true;
-
-    if (!client.sendText(buildReq(subId, filter))) {
-        logLine(options, relayUrl + ": cannot send REQ");
-        client.close();
-        return events;
-    }
-
-    bool eose = false;
-    int idleMs = 0;
-    while (!eose && alive && idleMs < options.pageIdleTimeoutMs && !stopped(options)) {
-        bool sawFrame = false;
-        alive = client.poll(100, [&](const std::string& text) {
-            sawFrame = true;
-            const Frame frame = parseFrame(text);
-            if (frame.type == FrameType::Event) {
-                events.push_back(frame.event);
-            } else if (frame.type == FrameType::EndOfStoredEvents) {
-                eose = true;
-            } else if (frame.type == FrameType::Closed) {
-                logLine(options, relayUrl + ": subscription closed: " + frame.message);
-                eose = true;
-            } else if (frame.type == FrameType::Notice) {
-                logLine(options, relayUrl + ": notice: " + frame.message);
-            }
-        });
-        idleMs = sawFrame ? 0 : idleMs + 100;
-    }
-
-    client.sendText(buildClose(subId));
-    client.close();
-    return events;
+    return relayhealth::nowMs();
 }
 
 }  // namespace
+
+void rememberProfile(std::map<std::string, Profile>& profiles, const NostrEvent& event)
+{
+    if (event.pubkey.empty() || event.content.empty())
+        return;
+
+    Profile& entry = profiles[event.pubkey];
+    if (entry.content.empty() || event.created_at >= entry.createdAt) {
+        entry.content = event.content;
+        entry.createdAt = event.created_at;
+    }
+}
+
+NostrService::NostrService() = default;
+
+// The pool closes its sockets here, when the run is over.
+NostrService::~NostrService() = default;
+
+RelayClient* NostrService::acquire(const std::string& url, const RelayOptions& relayOptions, std::string& error)
+{
+    const auto it = pool_.find(url);
+    if (it != pool_.end()) {
+        if (it->second->isConnected()) {
+            error.clear();
+            return it->second.get();
+        }
+        pool_.erase(it);
+    }
+
+    auto client = std::make_unique<RelayClient>();
+    if (!client->connect(url, relayOptions)) {
+        error = client->lastError();
+        return nullptr;
+    }
+
+    RelayClient* raw = client.get();
+    pool_[url] = std::move(client);
+    error.clear();
+    return raw;
+}
+
+void NostrService::drop(const std::string& url)
+{
+    pool_.erase(url);
+}
 
 std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const FetchOptions& options)
 {
@@ -82,27 +85,149 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
     std::set<std::string> seenIds;
 
     const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
+
+    struct Slot {
+        std::string url;
+        RelayClient* client = nullptr;
+        int64_t lastFrameMs = 0;
+        int count = 0;
+        bool eose = false;
+        bool dead = false;
+    };
+    std::vector<Slot> slots;
+
+    // Every relay gets the same REQ at once, like subscribeMany() in the browser:
+    // the answers arrive together and a slow relay holds only itself.
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
-        if (options.health != nullptr && !options.health->healthy(relayUrl, relayhealth::nowMs())) {
+        if (options.health != nullptr && !options.health->healthy(relayUrl, nowMs())) {
             logLine(options, relayUrl + ": skipped, it did not answer before");
             continue;
         }
-        bool alive = true;
-        const std::vector<NostrEvent> events = collectFromRelay(relayUrl, filter, options, "q", alive);
-        if (options.health != nullptr) {
-            if (alive)
-                options.health->ok(relayUrl);
-            else if (!stopped(options))
-                options.health->failed(relayUrl, relayhealth::nowMs());
+
+        std::string error;
+        RelayClient* client = acquire(relayUrl, options.relay, error);
+        if (client == nullptr) {
+            if (options.health != nullptr)
+                options.health->failed(relayUrl, nowMs());
+            logLine(options, relayUrl + ": " + error);
+            continue;
         }
-        for (const auto& event : events) {
-            if (seenIds.insert(event.id).second)
-                collected.push_back(event);
+        if (!client->sendText(buildReq("q", filter))) {
+            logLine(options, relayUrl + ": cannot send REQ");
+            drop(relayUrl);
+            continue;
         }
-        logLine(options, relayUrl + ": " + std::to_string(events.size()) + " replies");
+        if (options.health != nullptr)
+            options.health->ok(relayUrl);
+
+        Slot slot;
+        slot.url = relayUrl;
+        slot.client = client;
+        slot.lastFrameMs = nowMs();
+        slots.push_back(std::move(slot));
     }
+
+    auto readSlot = [&](Slot& slot) {
+        bool sawFrame = false;
+        const bool alive = slot.client->poll(0, [&](const std::string& text) {
+            sawFrame = true;
+            const Frame frame = parseFrame(text);
+            if (frame.type == FrameType::Event) {
+                if (seenIds.insert(frame.event.id).second) {
+                    collected.push_back(frame.event);
+                    slot.count++;
+                }
+            } else if (frame.type == FrameType::EndOfStoredEvents) {
+                slot.eose = true;
+            } else if (frame.type == FrameType::Closed) {
+                logLine(options, slot.url + ": subscription closed: " + frame.message);
+                slot.eose = true;
+            } else if (frame.type == FrameType::Notice) {
+                logLine(options, slot.url + ": notice: " + frame.message);
+            }
+        });
+
+        if (!alive) {
+            slot.dead = true;
+            if (options.health != nullptr && !stopped(options))
+                options.health->failed(slot.url, nowMs());
+            logLine(options, slot.url + ": " + slot.client->lastError());
+            drop(slot.url);
+            slot.client = nullptr;
+            return;
+        }
+        if (sawFrame)
+            slot.lastFrameMs = nowMs();
+    };
+
+    const int64_t startedAt = nowMs();
+    bool timedOut = false;
+
+    for (;;) {
+        if (stopped(options))
+            break;
+
+        bool anyOpen = false;
+        for (auto& slot : slots) {
+            if (slot.dead || slot.eose)
+                continue;
+            anyOpen = true;
+            readSlot(slot);
+        }
+        if (!anyOpen)
+            break;
+
+        if (nowMs() - startedAt >= options.requestTimeoutMs) {
+            timedOut = true;
+            break;
+        }
+
+        // A relay that says nothing for this long gives up on this request only:
+        // the socket stays open for the next one.
+        for (auto& slot : slots) {
+            if (slot.dead || slot.eose)
+                continue;
+            if (nowMs() - slot.lastFrameMs >= options.pageIdleTimeoutMs)
+                slot.eose = true;
+        }
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (timedOut) {
+        for (auto& slot : slots) {
+            if (!slot.dead && !slot.eose)
+                logLine(options, slot.url + ": request timeout");
+        }
+    }
+
+    // A late reply is a reply: keep reading for a moment after the first EOSE, all
+    // relays together. This is the linger of the browser app.
+    if (options.lingerMs > 0 && !stopped(options)) {
+        const int64_t lingerStart = nowMs();
+        while (nowMs() - lingerStart < options.lingerMs) {
+            bool anyAlive = false;
+            for (auto& slot : slots) {
+                if (slot.dead || slot.client == nullptr)
+                    continue;
+                anyAlive = true;
+                readSlot(slot);
+            }
+            if (!anyAlive)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
+    for (auto& slot : slots) {
+        if (slot.dead || slot.client == nullptr)
+            continue;
+        slot.client->sendText(buildClose("q"));
+        logLine(options, slot.url + ": " + std::to_string(slot.count) + " replies");
+    }
+
     return collected;
 }
 
@@ -146,15 +271,17 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
-        if (options.health != nullptr && !options.health->healthy(relayUrl, relayhealth::nowMs())) {
+        if (options.health != nullptr && !options.health->healthy(relayUrl, nowMs())) {
             logLine(options, relayUrl + ": skipped, it did not answer before");
             continue;
         }
-        RelayClient client;
-        if (!client.connect(relayUrl, options.relay)) {
+
+        std::string error;
+        RelayClient* client = acquire(relayUrl, options.relay, error);
+        if (client == nullptr) {
             if (options.health != nullptr)
-                options.health->failed(relayUrl, relayhealth::nowMs());
-            logLine(options, relayUrl + ": " + client.lastError());
+                options.health->failed(relayUrl, nowMs());
+            logLine(options, relayUrl + ": " + error);
             continue;
         }
         if (options.health != nullptr)
@@ -166,8 +293,10 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
         int64_t until = 0;
         int page = 0;
         size_t totalForRelay = 0;
+        const int64_t startedAt = nowMs();
 
-        while (page < options.maxPages && !stopped(options)) {
+        while (page < options.maxPages && !stopped(options)
+            && nowMs() - startedAt < options.requestTimeoutMs) {
             Filter filter;
             filter.kinds = kinds;
             filter.authors = authors;
@@ -178,7 +307,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
                 filter.until = until;
 
             const std::string subId = "mv" + std::to_string(page);
-            if (!client.sendText(buildReq(subId, filter))) {
+            if (!client->sendText(buildReq(subId, filter))) {
                 logLine(options, relayUrl + ": cannot send REQ");
                 break;
             }
@@ -186,11 +315,11 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             std::vector<NostrEvent> pageEvents;
             bool eose = false;
             bool alive = true;
-            int idleMs = 0;
+            int64_t lastFrameMs = nowMs();
 
-            while (!eose && alive && idleMs < options.pageIdleTimeoutMs) {
+            while (!eose && alive && nowMs() - lastFrameMs < options.pageIdleTimeoutMs) {
                 bool sawFrame = false;
-                alive = client.poll(100, [&](const std::string& text) {
+                alive = client->poll(100, [&](const std::string& text) {
                     sawFrame = true;
                     const Frame frame = parseFrame(text);
                     if (frame.type == FrameType::Event) {
@@ -204,10 +333,11 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
                         logLine(options, relayUrl + ": notice: " + frame.message);
                     }
                 });
-                idleMs = sawFrame ? 0 : idleMs + 100;
+                if (sawFrame)
+                    lastFrameMs = nowMs();
             }
 
-            client.sendText(buildClose(subId));
+            client->sendText(buildClose(subId));
 
             for (auto& event : pageEvents) {
                 if (seenIds.insert(event.id).second) {
@@ -221,8 +351,9 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
 
             if (!alive) {
                 if (options.health != nullptr && !stopped(options))
-                    options.health->failed(relayUrl, relayhealth::nowMs());
-                logLine(options, relayUrl + ": " + client.lastError());
+                    options.health->failed(relayUrl, nowMs());
+                logLine(options, relayUrl + ": " + client->lastError());
+                drop(relayUrl);
                 break;
             }
             if (!eose || pageEvents.empty() || static_cast<int>(pageEvents.size()) < options.pageSize)
@@ -231,14 +362,18 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             int64_t oldest = pageEvents.front().created_at;
             for (const auto& event : pageEvents)
                 oldest = std::min(oldest, event.created_at);
-            if (oldest <= 0 || (until > 0 && oldest >= until))
+            if (oldest <= 0)
                 break;
-            until = oldest;
+            // A full page of notes that share one second: step back by one, as the
+            // TypeScript app does, so the older ones are not lost.
+            if (until > 0 && oldest >= until)
+                until = oldest - 1;
+            else
+                until = oldest;
             page++;
         }
 
         logLine(options, relayUrl + ": " + std::to_string(totalForRelay) + " new notes");
-        client.close();
     }
 
     std::sort(collected.begin(), collected.end(), [](const NostrEvent& a, const NostrEvent& b) {
@@ -249,7 +384,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
 
 Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since,
     const FetchOptions& options, int* relaysAnswered,
-    const std::map<std::string, std::string>* knownProfiles)
+    const std::map<std::string, Profile>* knownProfiles)
 {
     Library library;
     if (knownProfiles != nullptr)
@@ -263,7 +398,8 @@ Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkey
 
     for (const auto& event : events) {
         if (event.kind == 0) {
-            library.profiles[event.pubkey] = event.content;
+            // Newest wins: a slow relay can send an old profile after a new one.
+            rememberProfile(library.profiles, event);
             continue;
         }
         if (event.kind != 1)
@@ -280,7 +416,7 @@ Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkey
         if (it == library.profiles.end())
             continue;
         try {
-            const nlohmann::json profile = nlohmann::json::parse(it->second);
+            const nlohmann::json profile = nlohmann::json::parse(it->second.content);
             CuratorProfile curator;
             if (profile.contains("name") && profile["name"].is_string())
                 curator.name = profile["name"].get<std::string>();

@@ -81,7 +81,10 @@ std::string buildHandshakeRequest(const std::string& host, const std::string& pa
     request += host;
     request += "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ";
     request += key;
-    request += "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MovieArchive/0.1\r\n\r\n";
+    // A browser sends Origin, and a relay that filters by it takes us for a client
+    // without one. The name is ours and means nothing to the relay.
+    request += "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: MovieArchive/0.1"
+               "\r\nOrigin: https://moviearchive.local\r\n\r\n";
     return request;
 }
 

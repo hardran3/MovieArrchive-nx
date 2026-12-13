@@ -161,6 +161,23 @@ int main()
     assert(noRelay.config.relays.size() == 5);
     std::printf("config: a file with no relay is refused\n");
 
+    // A metadata list that names one relay keeps it and gets the ones that come
+    // with the defaults, so a card file from an older build is not stuck with two.
+    writeAll(path,
+        "{\n"
+        "  \"v\": 1,\n"
+        "  \"relays\": [ { \"url\": \"wss://a.example\" } ],\n"
+        "  \"metadata\": [ { \"url\": \"wss://purplepag.es\" }, { \"url\": \"wss://mine.example\" } ]\n"
+        "}\n");
+    const config::Loaded older = config::load(path);
+    assert(older.fromFile);
+    assert(older.config.metadata.size() == 4);
+    assert(older.config.metadata[0].url == "wss://purplepag.es");
+    assert(older.config.metadata[1].url == "wss://mine.example");
+    assert(older.config.metadata[3].url == "wss://indexer.coracle.social");
+    assert(config::metadataUrls(older.config).size() == 4);
+    std::printf("config: a metadata list from an older build gets the defaults\n");
+
     std::remove(path.c_str());
     std::printf("config_test: all checks passed\n");
     return 0;
