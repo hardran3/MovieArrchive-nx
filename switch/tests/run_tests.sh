@@ -47,6 +47,10 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
+    -o build/relay_health_test relay_health_test.cpp ../src/core/relay_health.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
     -o build/notice_test notice_test.cpp ../src/core/notice.cpp
 
 ./build/parser_test
@@ -56,4 +60,5 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 ./build/home_sections_test
 ./build/config_test
 ./build/outbox_test
+./build/relay_health_test
 ./build/notice_test

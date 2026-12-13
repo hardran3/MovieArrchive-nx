@@ -10,6 +10,9 @@ struct RelayOptions {
     std::string caBundlePath = "romfs:/cacert.pem";
     bool verifyTls = true;
     int ioTimeoutMs = 1000;
+    // How long the TCP connect may take. A host that is gone can hold the system
+    // call for a minute, and one such host must not hold the whole refresh.
+    int connectTimeoutMs = 4000;
 };
 
 // One WebSocket connection to a Nostr relay (wss:// or ws://).

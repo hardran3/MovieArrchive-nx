@@ -17,6 +17,7 @@
 #include "core/log.hpp"
 #include "core/notice.hpp"
 #include "core/outbox.hpp"
+#include "core/relay_health.hpp"
 #include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 #include "ui/home_grid.hpp"
@@ -875,6 +876,10 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     nostr::FetchOptions options;
     options.relays = relays;
     options.relay.ioTimeoutMs = 500;
+    options.relay.connectTimeoutMs = 4000;
+    // One table for the run: a relay that does not answer is skipped for a while,
+    // so the next pass and the Settings screen both see it.
+    options.health = &relayhealth::shared();
     options.pageIdleTimeoutMs = 8000;
     options.isCancelled = [state]() { return state->cancelled.load(); };
     options.log = [state](const std::string& line) {
@@ -985,7 +990,8 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     const outbox::Merged plan = outbox::merge(relays, curatorRelays, 12);
     MA_LOG("relays: %d ours, %d from curators, %d over the cap left out", plan.ours,
         plan.fromCurators, plan.overCap);
-    MA_LOG("relays: %zu in the check", plan.relays.size());
+    MA_LOG("relays: %zu in the check, %d in a wait from an earlier try", plan.relays.size(),
+        relayhealth::shared().skippedCount(relayhealth::nowMs()));
     options.relays = plan.relays;
 
     // Only ask for notes newer than the cache, unless the cache is old.

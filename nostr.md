@@ -167,25 +167,31 @@ which is a separate question (open, section 9).
 
 Two parts: a timeout, and a memory of failures.
 
-**The timeout.** `mbedtls_net_connect` has none. `RelayOptions` gets `connectTimeoutMs` (4000), and the
-socket is set with `mbedtls_net_set_nonblock` plus a wait with `poll` (or `fcntl` O_NONBLOCK), so a
-dead host cannot hold the worker. On a timeout the log says `relay: connect timeout after 4000 ms`, and
-the relay counts as a failure.
+**The timeout. DONE.** `mbedtls_net_connect` has none. `RelayOptions` gets `connectTimeoutMs` (4000),
+and `connectWithTimeout()` in `relay_client.cpp` sets the socket non-blocking for the connect, waits
+with `select` until the limit, and asks `getsockopt(SO_ERROR)` for the reason. A dead host costs 4 s and
+no more. The log says `relay: connect timeout after 4000 ms host=…`, and the relay counts as a failure.
 
-**The memory.** New `core/relay_health.{hpp,cpp}`, a plain table with no threads, so the host test can
-drive it with a fake clock:
+**The memory. DONE.** `core/relay_health.{hpp,cpp}`, one table for the app (`relayhealth::shared()`),
+with a mutex so the worker and the Settings screen can both touch it. The clock is passed in, so the
+host test drives it with fixed numbers:
 
 - `bool healthy(const std::string& url, int64_t nowMs)`
 - `void failed(const std::string& url, int64_t nowMs)`
 - `void ok(const std::string& url)`
-- Same numbers as the web app, so behaviour does not surprise anyone who knows it: three failures and
-  the relay is out; the waits are 30 s, 5 min and 30 min; one success clears the row.
-- The table is one object per run, held by `LibraryActivity` and handed to `runWorker()`. It is not
-  written to the card.
+- `std::string status(url, nowMs)`: empty, or `skipped for 4 min`.
+- `int skippedCount(nowMs)`
+- Same numbers as the web app, so behaviour does not surprise anyone who knows it: one failure costs
+  30 s, a second 5 min, and from the third on the relay is out for 30 min; one success clears the row.
+- It is not written to the card. A new start gives every relay one more try.
+- The service skips a relay in `fetchNotes()` and `fetchByFilter()` before it opens a socket, and
+  records `ok()` or `failed()` after the try. A relay that is skipped is not counted in
+  `relaysAnswered`, so a refresh where only dead relays were skipped still counts as answered.
 
 **What the viewer sees.**
 
-- The relay group of the Settings screen shows a count: `5 relays, 1 skipped for 4 min`.
+- The line above the relay rows counts them: `1 relay did not answer and is skipped for a while.`
+- A skipped relay's row carries a second line: `skipped for 4 min`. The On/Off value stays.
 - A relay that fails while another answers does **not** raise the red box: the refresh worked. The
   skipped relay is a line in the log and a mark in Settings.
 - The red box stays for "no relay answered" (`notice::Kind::Refresh`), as today.
@@ -245,9 +251,13 @@ Each one builds and can be checked on the console alone. One commit each.
    kind `0` requests go to the metadata relays of the config (`wss://purplepag.es`,
    `wss://directory.yabu.me`, `wss://indexer.coracle.social` by default) before our own, because a profile or a relay list often lives
    only there; `profiles: 3 of 4 curators have one` is the log line for the kind 0 pass.
-5. **Unresponsive relays**: `connectTimeoutMs`, `core/relay_health` with its test, the skip in the
-   lists, the Settings count. Check: pull the network cable out and look at a start; the refresh should
-   take about 4 s per dead relay once, then skip it.
+5. **Unresponsive relays. DONE (2026-12-13).** `connectTimeoutMs` (4000) with a non-blocking connect,
+   `core/relay_health` with `tests/relay_health_test.cpp`, the skip in both fetch paths, the skipped
+   count above the relay rows and a `skipped for 4 min` line on the row. `FetchOptions::health` is the
+   hand-over, so a caller without one keeps the old behaviour and the host tests stay simple. Log
+   line: `relays: 9 in the check, 1 in a wait from an earlier try`. The card check: take the console
+   off the network and start; the refresh should cost about 4 s per dead relay once, then the log
+   says `skipped, it did not answer before` and the Relays tab shows the count.
 6. **Typing an entry** (`EditTextDialog` or a letter grid), only after the software keyboard works in
    this app. `Reload the lists from the card` comes with milestone 2 instead, because it needs no
    keyboard.

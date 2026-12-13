@@ -77,6 +77,8 @@ private:
     // The views of the open tab only. brls::TabFrame deletes the others.
     brls::ScrollingFrame* relayScroll_ = nullptr;
     brls::ScrollingFrame* curatorScroll_ = nullptr;
+    // The line above the relay rows: it counts the relays that are skipped.
+    brls::Label* relayNote_ = nullptr;
     brls::Label* countRelays_ = nullptr;
     brls::Label* countCurators_ = nullptr;
     std::vector<brls::Box*> rows_;

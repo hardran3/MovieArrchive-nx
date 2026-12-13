@@ -85,8 +85,18 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
+        if (options.health != nullptr && !options.health->healthy(relayUrl, relayhealth::nowMs())) {
+            logLine(options, relayUrl + ": skipped, it did not answer before");
+            continue;
+        }
         bool alive = true;
         const std::vector<NostrEvent> events = collectFromRelay(relayUrl, filter, options, "q", alive);
+        if (options.health != nullptr) {
+            if (alive)
+                options.health->ok(relayUrl);
+            else if (!stopped(options))
+                options.health->failed(relayUrl, relayhealth::nowMs());
+        }
         for (const auto& event : events) {
             if (seenIds.insert(event.id).second)
                 collected.push_back(event);
@@ -136,11 +146,19 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
+        if (options.health != nullptr && !options.health->healthy(relayUrl, relayhealth::nowMs())) {
+            logLine(options, relayUrl + ": skipped, it did not answer before");
+            continue;
+        }
         RelayClient client;
         if (!client.connect(relayUrl, options.relay)) {
+            if (options.health != nullptr)
+                options.health->failed(relayUrl, relayhealth::nowMs());
             logLine(options, relayUrl + ": " + client.lastError());
             continue;
         }
+        if (options.health != nullptr)
+            options.health->ok(relayUrl);
         logLine(options, relayUrl + ": connected");
         if (relaysAnswered != nullptr)
             (*relaysAnswered)++;
@@ -202,6 +220,8 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
                     + std::to_string(pageEvents.size()) + " notes, " + (eose ? "EOSE" : "timeout"));
 
             if (!alive) {
+                if (options.health != nullptr && !stopped(options))
+                    options.health->failed(relayUrl, relayhealth::nowMs());
                 logLine(options, relayUrl + ": " + client.lastError());
                 break;
             }

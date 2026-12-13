@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/movie.hpp"
+#include "core/relay_health.hpp"
 #include "core/social_stats.hpp"
 #include "nostr/nip01.hpp"
 #include "nostr/relay_client.hpp"
@@ -21,6 +22,9 @@ struct FetchOptions {
     int pageIdleTimeoutMs = 6000;         // give up on a page after this much silence
     std::function<bool()> isCancelled;    // checked between relays, pages and batches
     std::function<void(const std::string&)> log;
+    // When set, a relay that does not answer is skipped until its wait runs out,
+    // and every answer clears its record.
+    relayhealth::Health* health = nullptr;
 };
 
 struct Library {

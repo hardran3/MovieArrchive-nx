@@ -11,6 +11,7 @@
 #include "core/config.hpp"
 #include "core/log.hpp"
 #include "core/notice.hpp"
+#include "core/relay_health.hpp"
 
 namespace moviearchive {
 namespace {
@@ -279,6 +280,7 @@ void SettingsActivity::forgetTabViews()
 {
     relayScroll_ = nullptr;
     curatorScroll_ = nullptr;
+    relayNote_ = nullptr;
     countRelays_ = nullptr;
     countCurators_ = nullptr;
     rows_.clear();
@@ -456,7 +458,8 @@ brls::View* SettingsActivity::createRelaysTab()
     activeTab_ = 2;
 
     auto* box = tabBox();
-    box->addView(note("A relay that is off stays in the file. A new list is used at the next start."));
+    relayNote_ = note("A relay that is off stays in the file. A new list is used at the next start.");
+    box->addView(relayNote_);
 
     relayScroll_ = new brls::ScrollingFrame();
     relayScroll_->setGrow(1.0f);
@@ -475,13 +478,27 @@ void SettingsActivity::fillRelayRows(size_t focusIndex)
     auto* column = new brls::Box(brls::Axis::COLUMN);
     rows_.clear();
 
+    // The health table of this run: a relay that did not answer says how long it is
+    // skipped, and the line above the rows counts them.
+    const int64_t healthNow = relayhealth::nowMs();
+    const int skipped = relayhealth::shared().skippedCount(healthNow);
+    if (relayNote_ != nullptr) {
+        if (skipped == 0) {
+            relayNote_->setText(
+                "A relay that is off stays in the file. A new list is used at the next start.");
+        } else {
+            relayNote_->setText((skipped == 1 ? std::string("1 relay") : std::to_string(skipped) + " relays")
+                + " did not answer and is skipped for a while. The log has the lines.");
+        }
+    }
+
     if (config_.relays.empty()) {
         column->addView(note("No relay is in the list. General puts the defaults back."));
     } else {
         rows_.reserve(config_.relays.size());
         for (size_t i = 0; i < config_.relays.size(); i++) {
             const config::Relay& relay = config_.relays[i];
-            auto* row = new Row(relay.url);
+            auto* row = new Row(relay.url, relayhealth::shared().status(relay.url, healthNow));
             row->setValue(relay.on ? "On" : "Off", relay.on ? kOnColor : kOffColor);
             row->setSelect([this, i, row]() { toggleRelay(i, row); });
             row->setRemove([this, i]() { askRemoveRelay(i); });

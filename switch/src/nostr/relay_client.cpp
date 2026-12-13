@@ -12,6 +12,10 @@
 #include <mbedtls/x509_crt.h>
 #include <wslay/wslay.h>
 
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+
 #include <cerrno>
 #include <cstring>
 
@@ -24,6 +28,45 @@ struct ParsedUrl {
     std::string port;
     std::string path;
 };
+
+// Our own code for "the wait ran out", so the caller can tell it from an error.
+constexpr int kConnectTimeout = 1;
+
+// mbedtls_net_connect waits for the system timeout, which can be a minute on a host
+// that is gone. The socket goes non-blocking for the connect and the wait is ours:
+// a relay that does not answer costs connectTimeoutMs and no more.
+int connectWithTimeout(mbedtls_net_context& net, const char* host, const char* port, int timeoutMs)
+{
+    mbedtls_net_set_nonblock(&net);
+    const int result = mbedtls_net_connect(&net, host, port, MBEDTLS_NET_PROTO_TCP);
+    if (result == 0) {
+        mbedtls_net_set_block(&net);
+        return 0;
+    }
+    if (result != MBEDTLS_ERR_SSL_WANT_READ && result != MBEDTLS_ERR_SSL_WANT_WRITE)
+        return result;
+
+    fd_set writable;
+    FD_ZERO(&writable);
+    FD_SET(net.fd, &writable);
+    struct timeval limit;
+    limit.tv_sec = timeoutMs / 1000;
+    limit.tv_usec = (timeoutMs % 1000) * 1000;
+    const int ready = select(net.fd + 1, nullptr, &writable, nullptr, &limit);
+    mbedtls_net_set_block(&net);
+
+    if (ready == 0)
+        return kConnectTimeout;
+    if (ready < 0)
+        return -1;
+
+    // The socket may be writable because the connect failed: ask for the reason.
+    int error = 0;
+    socklen_t length = sizeof(error);
+    if (getsockopt(net.fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0 || error != 0)
+        return -1;
+    return 0;
+}
 
 bool parseUrl(const std::string& url, ParsedUrl& out)
 {
@@ -177,13 +220,20 @@ bool RelayClient::connect(const std::string& url, const RelayOptions& options)
     mbedtls_x509_crt_init(&impl_->ca);
 
     MA_STEP("relay: tcp connect");
-    const int connectResult = mbedtls_net_connect(&impl_->net, parsed.host.c_str(), parsed.port.c_str(), MBEDTLS_NET_PROTO_TCP);
+    const int connectResult = connectWithTimeout(impl_->net, parsed.host.c_str(), parsed.port.c_str(),
+        options.connectTimeoutMs);
     if (connectResult != 0) {
-        char reason[128] = {0};
-        mbedtls_strerror(connectResult, reason, sizeof(reason));
-        MA_LOG("relay: connect failed code=%d (%s) host=%s errno=%d", connectResult, reason,
-            parsed.host.c_str(), errno);
-        lastError_ = "cannot open TCP connection to " + parsed.host + ":" + parsed.port;
+        if (connectResult == kConnectTimeout) {
+            MA_LOG("relay: connect timeout after %d ms host=%s", options.connectTimeoutMs,
+                parsed.host.c_str());
+            lastError_ = "the relay did not answer within " + std::to_string(options.connectTimeoutMs) + " ms";
+        } else {
+            char reason[128] = {0};
+            mbedtls_strerror(connectResult, reason, sizeof(reason));
+            MA_LOG("relay: connect failed code=%d (%s) host=%s errno=%d", connectResult, reason,
+                parsed.host.c_str(), errno);
+            lastError_ = "cannot open TCP connection to " + parsed.host + ":" + parsed.port;
+        }
         close();
         return false;
     }
