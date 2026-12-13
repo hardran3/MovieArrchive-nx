@@ -16,6 +16,7 @@
 #include "core/home_sections.hpp"
 #include "core/log.hpp"
 #include "core/notice.hpp"
+#include "core/outbox.hpp"
 #include "core/watch_state.hpp"
 #include "media/cover_cache.hpp"
 #include "ui/home_grid.hpp"
@@ -888,6 +889,97 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     };
 
     nostr::NostrService service;
+
+    // Each curator's own write relays (kind 10002, NIP-65) join the list, so a
+    // note that sits on the curator's home relay is found. The answer is kept for
+    // a week, so a normal start opens no extra connection.
+    MA_STEP("worker: outbox");
+    const int64_t clock = static_cast<int64_t>(std::time(nullptr));
+    constexpr int64_t kOutboxMaxAgeSeconds = 7 * 24 * 3600;
+
+    std::map<std::string, std::vector<std::string>> curatorOutbox;  // pubkey -> relays
+    bool outboxStale = false;
+    for (const auto& pubkey : pubkeys) {
+        const auto entry = std::find_if(loaded.config.outbox.begin(), loaded.config.outbox.end(),
+            [&pubkey](const config::Outbox& lists) { return lists.pubkey == pubkey; });
+        if (entry == loaded.config.outbox.end() || clock - entry->savedAt > kOutboxMaxAgeSeconds) {
+            outboxStale = true;
+            continue;
+        }
+        curatorOutbox[pubkey] = entry->relays;
+    }
+
+    if (outboxStale && !state->cancelled) {
+        MA_LOG("outbox: asking for the relay lists of %zu curators", pubkeys.size());
+        nostr::FetchOptions listOptions = options;
+        const auto events = service.fetchNotes(pubkeys, { 10002 }, 0, listOptions);
+
+        // One list for each curator, the newest one when a relay sends two.
+        std::map<std::string, NostrEvent> newest;
+        for (const auto& event : events) {
+            if (event.kind != 10002)
+                continue;
+            const auto known = newest.find(event.pubkey);
+            if (known == newest.end() || event.created_at > known->second.created_at)
+                newest[event.pubkey] = event;
+        }
+
+        config::Config updated = loaded.config;
+        int found = 0;
+        for (const auto& pubkey : pubkeys) {
+            const auto event = newest.find(pubkey);
+            if (event == newest.end())
+                continue;
+            const std::vector<std::string> lists = outbox::writeRelays(event->second.tags);
+            if (lists.empty())
+                continue;  // a list with no write relay is not cached, so it is asked again later
+
+            config::Outbox entry;
+            entry.pubkey = pubkey;
+            entry.relays = lists;
+            entry.savedAt = clock;
+            const auto stored = std::find_if(updated.outbox.begin(), updated.outbox.end(),
+                [&pubkey](const config::Outbox& lists) { return lists.pubkey == pubkey; });
+            if (stored == updated.outbox.end())
+                updated.outbox.push_back(entry);
+            else
+                *stored = entry;
+
+            curatorOutbox[pubkey] = lists;
+            found++;
+        }
+
+        MA_LOG("outbox: %d of %zu curators have a relay list", found, pubkeys.size());
+        if (found > 0) {
+            std::string error;
+            if (config::save(config::defaultPath(), updated, &error))
+                MA_LOG("outbox: the lists are kept in %s", config::defaultPath());
+            else {
+                MA_LOG("outbox: cannot write %s (%s)", config::defaultPath(), error.c_str());
+                notice::fail(notice::Kind::Config, "The settings did not save to the card.");
+            }
+        }
+    } else if (!outboxStale) {
+        MA_LOG("outbox: %zu cached lists are young enough", curatorOutbox.size());
+    }
+
+    std::vector<std::string> curatorRelays;
+    for (const auto& pubkey : pubkeys) {
+        const auto lists = curatorOutbox.find(pubkey);
+        if (lists == curatorOutbox.end() || lists->second.empty()) {
+            MA_LOG("outbox: %s has no relay list", pubkey.c_str());
+            continue;
+        }
+        curatorRelays.insert(curatorRelays.end(), lists->second.begin(), lists->second.end());
+    }
+
+    // Our relays first, then the curators', and twelve in all, so one start does
+    // not walk twenty sockets.
+    const outbox::Merged plan = outbox::merge(relays, curatorRelays, 12);
+    MA_LOG("relays: %d ours, %d from curators, %d over the cap left out", plan.ours,
+        plan.fromCurators, plan.overCap);
+    MA_LOG("relays: %zu in the check", plan.relays.size());
+    options.relays = plan.relays;
 
     // Only ask for notes newer than the cache, unless the cache is old.
     const int64_t now = static_cast<int64_t>(std::time(nullptr));

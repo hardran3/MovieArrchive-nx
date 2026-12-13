@@ -43,6 +43,10 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 
 g++ -std=c++17 -O2 -Wall -Wextra \
     -I../src -I../third_party/json \
+    -o build/outbox_test outbox_test.cpp ../src/core/outbox.cpp
+
+g++ -std=c++17 -O2 -Wall -Wextra \
+    -I../src -I../third_party/json \
     -o build/notice_test notice_test.cpp ../src/core/notice.cpp
 
 ./build/parser_test
@@ -51,4 +55,5 @@ g++ -std=c++17 -O2 -Wall -Wextra \
 ./build/youtube_test
 ./build/home_sections_test
 ./build/config_test
+./build/outbox_test
 ./build/notice_test

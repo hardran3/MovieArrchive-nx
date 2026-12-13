@@ -217,8 +217,19 @@ Each one builds and can be checked on the console alone. One commit each.
    library file happens; a name that is found is written into the curator entry, so the next save keeps
    it. The count on General is built when that tab opens, so it is always current. The card check: a
    name on the Curators tab, `A` turning a curator off, and `Curators  4, 3 on` on General.
-4. **Outbox**: the kind `10002` step, the cache, the cap and the log lines. Check: a curator whose
-   notes are not on the seeds shows up after the step; the log names the relay that answered.
+4. **Outbox. DONE (2026-12-13).** Before the library fetch, `runWorker()` looks for a cached list for
+   every enabled curator; when one is missing or older than seven days it asks the enabled relays for
+   kind `10002` of all of them in one request. The newest event for each curator goes through
+   `outbox::writeRelays()` (`core/outbox.{hpp,cpp}`, host tested) and is kept in `config.json` with its
+   time. A list with no write relay is not cached, so the next start asks again. The check list is
+   `outbox::merge()`: our relays first, the curators' after, no doubles, 12 in all; our own list is
+   never cut. `FetchOptions::relays` carries the result into the library fetch and the social pass. Log
+   lines: `outbox: asking for the relay lists of 4 curators`, `outbox: 3 of 4 curators have a relay
+   list`, `outbox: 4 cached lists are young enough`, `outbox: <hex> has no relay list`, `relays: 5
+   ours, 4 from curators, 1 over the cap left out`, `relays: 9 in the check`. `tests/outbox_test.cpp`
+   checks the marker rules, the slash, `ws://`, `nostr.band`, doubles, the cap and a viewer's own long
+   list. The card check: the outbox lines in the log on a start, `outbox` entries in `config.json`, and
+   a note that only sits on a curator's own relay in the library after the step.
 5. **Unresponsive relays**: `connectTimeoutMs`, `core/relay_health` with its test, the skip in the
    lists, the Settings count. Check: pull the network cable out and look at a start; the refresh should
    take about 4 s per dead relay once, then skip it.
