@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -48,8 +47,7 @@ struct Library {
 
 class NostrService {
 public:
-    NostrService();
-    ~NostrService();
+    NostrService() = default;
     NostrService(const NostrService&) = delete;
     NostrService& operator=(const NostrService&) = delete;
 
@@ -70,23 +68,14 @@ public:
     // One REQ per relay for this filter, all relays at once, de-duplicated by id.
     // No paging. This is the shape the browser pool has: every relay gets the same
     // filter, the answers arrive together, and a slow relay holds only itself.
+    // Each relay gets its own socket, opened for this call and closed at its end:
+    // a kept socket goes silent after one subscription on these relays, and its
+    // close can block for half a minute.
     std::vector<NostrEvent> fetchByFilter(const Filter& filter, const FetchOptions& options);
 
     // Likes and zaps for these event ids, in batches so relays do not choke.
     std::map<std::string, SocialCount> fetchSocialStats(const std::vector<std::string>& eventIds,
         const FetchOptions& options, int batchSize = 50);
-
-private:
-    // The socket of a relay for this run, or a new one. `error` says why not.
-    RelayClient* acquire(const std::string& url, const RelayOptions& relayOptions, std::string& error);
-    void drop(const std::string& url);
-
-    // One socket per relay for the whole run: the social pass asks the same relays
-    // once per batch, and a TLS handshake each time was the slow part.
-    std::map<std::string, std::unique_ptr<RelayClient>> pool_;
-    // Every REQ gets its own subscription id. A relay that sees an id twice can
-    // refuse the second one, and a kept socket asks many times.
-    int subCounter_ = 0;
 };
 
 }  // namespace moviearchive::nostr

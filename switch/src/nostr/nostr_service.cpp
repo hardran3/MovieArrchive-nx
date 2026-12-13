@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
 #include <set>
 #include <thread>
 
@@ -46,67 +47,29 @@ void rememberProfile(std::map<std::string, Profile>& profiles, const NostrEvent&
     }
 }
 
-NostrService::NostrService() = default;
-
-// The pool closes its sockets here, when the run is over.
-NostrService::~NostrService() = default;
-
-RelayClient* NostrService::acquire(const std::string& url, const RelayOptions& relayOptions, std::string& error)
-{
-    const auto it = pool_.find(url);
-    if (it != pool_.end()) {
-        // A kept socket may be one the relay already hung up on. A zero-wait read
-        // says so now, before a request goes into it and waits for an answer that
-        // never comes.
-        bool alive = it->second->isConnected();
-        if (alive)
-            alive = it->second->poll(0, [](const std::string&) {});
-        if (alive) {
-            error.clear();
-            return it->second.get();
-        }
-        pool_.erase(it);
-    }
-
-    auto client = std::make_unique<RelayClient>();
-    if (!client->connect(url, relayOptions)) {
-        error = client->lastError();
-        return nullptr;
-    }
-
-    RelayClient* raw = client.get();
-    pool_[url] = std::move(client);
-    error.clear();
-    return raw;
-}
-
-void NostrService::drop(const std::string& url)
-{
-    pool_.erase(url);
-}
-
 std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const FetchOptions& options)
 {
     std::vector<NostrEvent> collected;
     std::set<std::string> seenIds;
 
     const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
+    // One id for this request, and never one that was used before on these sockets.
+    static int subCounter = 0;
+    const std::string subId = "q" + std::to_string(++subCounter);
 
     struct Slot {
         std::string url;
-        RelayClient* client = nullptr;
+        std::unique_ptr<RelayClient> client;
         int64_t lastFrameMs = 0;
         int count = 0;
         bool eose = false;
         bool dead = false;
-        bool retried = false;
     };
     std::vector<Slot> slots;
-    // One id for this request, and never one that was used before on these sockets.
-    const std::string subId = "q" + std::to_string(++subCounter_);
 
     // Every relay gets the same REQ at once, like subscribeMany() in the browser:
-    // the answers arrive together and a slow relay holds only itself.
+    // the answers arrive together and a slow relay holds only itself. Each relay
+    // has its own socket, which lives for this call and no longer.
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
@@ -115,17 +78,15 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             continue;
         }
 
-        std::string error;
-        RelayClient* client = acquire(relayUrl, options.relay, error);
-        if (client == nullptr) {
+        auto client = std::make_unique<RelayClient>();
+        if (!client->connect(relayUrl, options.relay)) {
             if (options.health != nullptr)
                 options.health->failed(relayUrl, nowMs());
-            logLine(options, relayUrl + ": " + error);
+            logLine(options, relayUrl + ": " + client->lastError());
             continue;
         }
         if (!client->sendText(buildReq(subId, filter))) {
             logLine(options, relayUrl + ": cannot send REQ");
-            drop(relayUrl);
             continue;
         }
         if (options.health != nullptr)
@@ -133,7 +94,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
 
         Slot slot;
         slot.url = relayUrl;
-        slot.client = client;
+        slot.client = std::move(client);
         slot.lastFrameMs = nowMs();
         slots.push_back(std::move(slot));
     }
@@ -159,34 +120,10 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
         });
 
         if (!alive) {
-            // A socket that dies before it said one thing was probably hung up by
-            // the relay already: that costs the relay nothing, and one new socket
-            // gets the request.
-            const bool stale = slot.count == 0 && !slot.eose && !slot.retried;
-            const std::string why = slot.client->lastError();
-            drop(slot.url);
-            slot.client = nullptr;
-
-            if (stale && !stopped(options)) {
-                slot.retried = true;
-                std::string error;
-                RelayClient* fresh = acquire(slot.url, options.relay, error);
-                if (fresh != nullptr && fresh->sendText(buildReq(subId, filter))) {
-                    slot.client = fresh;
-                    slot.lastFrameMs = nowMs();
-                    logLine(options, slot.url + ": tried again on a new socket");
-                    return;
-                }
-                if (fresh != nullptr)
-                    drop(slot.url);
-                logLine(options, slot.url + ": " + (error.empty() ? std::string("cannot send REQ") : error));
-                return;
-            }
-
             slot.dead = true;
             if (options.health != nullptr && !stopped(options))
                 options.health->failed(slot.url, nowMs());
-            logLine(options, slot.url + ": " + why);
+            logLine(options, slot.url + ": " + slot.client->lastError());
             return;
         }
         if (sawFrame)
@@ -215,8 +152,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             break;
         }
 
-        // A relay that says nothing for this long gives up on this request only:
-        // the socket stays open for the next one.
+        // A relay that says nothing for this long gives up on this request only.
         for (auto& slot : slots) {
             if (slot.dead || slot.eose)
                 continue;
@@ -241,7 +177,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
         while (nowMs() - lingerStart < options.lingerMs) {
             bool anyAlive = false;
             for (auto& slot : slots) {
-                if (slot.dead || slot.client == nullptr)
+                if (slot.dead)
                     continue;
                 anyAlive = true;
                 readSlot(slot);
@@ -253,12 +189,13 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
     }
 
     for (auto& slot : slots) {
-        if (slot.dead || slot.client == nullptr)
+        if (slot.dead)
             continue;
         slot.client->sendText(buildClose(subId));
         logLine(options, slot.url + ": " + std::to_string(slot.count) + " replies");
     }
 
+    // The sockets close here, with their own destructors, while they are warm.
     return collected;
 }
 
@@ -298,6 +235,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
     std::set<std::string> seenIds;
 
     const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
+    static int subCounter = 0;
 
     for (const auto& relayUrl : relays) {
         if (stopped(options))
@@ -307,12 +245,12 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             continue;
         }
 
-        std::string error;
-        RelayClient* client = acquire(relayUrl, options.relay, error);
-        if (client == nullptr) {
+        // A fresh socket for this relay, closed at the end of the relay's turn.
+        RelayClient client;
+        if (!client.connect(relayUrl, options.relay)) {
             if (options.health != nullptr)
                 options.health->failed(relayUrl, nowMs());
-            logLine(options, relayUrl + ": " + error);
+            logLine(options, relayUrl + ": " + client.lastError());
             continue;
         }
         if (options.health != nullptr)
@@ -337,8 +275,8 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             if (until > 0)
                 filter.until = until;
 
-            const std::string subId = "mv" + std::to_string(++subCounter_);
-            if (!client->sendText(buildReq(subId, filter))) {
+            const std::string subId = "mv" + std::to_string(++subCounter);
+            if (!client.sendText(buildReq(subId, filter))) {
                 logLine(options, relayUrl + ": cannot send REQ");
                 break;
             }
@@ -350,7 +288,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
 
             while (!eose && alive && nowMs() - lastFrameMs < options.pageIdleTimeoutMs) {
                 bool sawFrame = false;
-                alive = client->poll(100, [&](const std::string& text) {
+                alive = client.poll(100, [&](const std::string& text) {
                     sawFrame = true;
                     const Frame frame = parseFrame(text);
                     if (frame.type == FrameType::Event) {
@@ -368,7 +306,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
                     lastFrameMs = nowMs();
             }
 
-            client->sendText(buildClose(subId));
+            client.sendText(buildClose(subId));
 
             for (auto& event : pageEvents) {
                 if (seenIds.insert(event.id).second) {
@@ -383,8 +321,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             if (!alive) {
                 if (options.health != nullptr && !stopped(options))
                     options.health->failed(relayUrl, nowMs());
-                logLine(options, relayUrl + ": " + client->lastError());
-                drop(relayUrl);
+                logLine(options, relayUrl + ": " + client.lastError());
                 break;
             }
             if (!eose || pageEvents.empty() || static_cast<int>(pageEvents.size()) < options.pageSize)

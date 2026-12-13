@@ -104,8 +104,7 @@ tab is in memory, so the two lists never draw at once.
 3. **Relays.** One row per relay: the url, `On` or `Off`, and later a `home` mark for a relay that came
    from a curator's own list rather than from our list.
 
-`LB` and `RB` move between the tabs from anywhere on the screen, and `LEFT` from a row reaches the
-sidebar, which is the borealis way. The screen opens on General, the first tab.
+`LB` and `RB` move between the tabs from anywhere on the screen, and `LEFT` from a row reaches the sidebar, which is the borealis way. The screen opens on Gecancel that last request. neral, the first tab.
 
 The sidebar is narrow: the theme gives a `brls::TabFrame` 410 points, and three words do not need a
 third of the screen, so the screen sets `brls/tab_frame/sidebar_width` to 170 before it makes the
@@ -286,9 +285,10 @@ Five differences from the web app, all in one build:
    `created_at`, and `rememberProfile()` keeps the newer copy. Before this, the events
    arrive newest first and the last write was the oldest copy, so a slow relay could
    put an old name back.
-2. **One socket per relay for the run.** `NostrService::pool_` keeps a `RelayClient`
-   per relay and `acquire()`/`drop()` manage it. The social pass used to open a new
-   TLS connection for every relay of every batch: 11 batches × 12 relays on the card.
+2. **A fresh socket for every request.** The kept-socket pool was tried, measured on the
+   card and taken out again (see the paragraph below the list). `fetchByFilter()` opens
+   one socket per relay, asks all of them at once, and closes them at the end of the
+   call, so a relay's silence never outlives the request.
 3. **All relays at once in `fetchByFilter()`.** One REQ to every relay, then read
    every socket until EOSE, the idle limit or `requestTimeoutMs` (15 s). A slow relay
    holds only itself. `lingerMs` (1000 for the social pass) keeps reading after the
@@ -305,15 +305,21 @@ Five differences from the web app, all in one build:
 Also: `until` steps back one second when a full page shares one timestamp, like the
 web app, instead of stopping.
 
-**The first run of 7c on the card found a regression: the social pass came back with
-0 interactions for all 530 films.** The kept sockets were the cause. `wslayRecv()`
-counted end of file (`0`) as "would block", so a socket that the relay had hung up on
-still looked open, and `poll()` only flushed wslay's send queue when a frame arrived,
-so a REQ could sit in the queue while the relay waited for it. Both are fixed:
-end of file is a dead socket, every poll flushes, `acquire()` reads once on a kept
-socket before a request goes into it, every REQ has its own subscription id, and a
-socket that dies before its first answer gets one new socket at no cost to the
-relay's health record.
+**The pool was measured on the card and taken out (2026-12-13).** With kept sockets the
+social pass came back with 0 interactions for all 530 films, the note pass took 87 s
+instead of 21 s, and each pass started with a 30 s stall. The relays hang up after one
+subscription: `damus`, `nos.lol`, `nostr.mom` and `nostr.land` answered the profile
+request and then stayed silent for the full 8 s limit, and the close of a socket they
+had hung up on blocked about 30 s. Three faults were fixed on the way and stay fixed:
+end of file is a dead socket (it was "would block"), every poll flushes wslay's send
+queue, and every REQ has its own subscription id.
+
+6. **A metadata relay is never asked for a note or an interaction.**
+   `outbox::metadataOnly()` knows `purplepag.es`, `directory.yabu.me`,
+   `indexer.coracle.social` and `user.kindpag.es`, and `runWorker()` drops them from our
+   own list and from every curator outbox, with a log line. One curator names
+   `purplepag.es` in their own list, and it was asked for kind 1 notes (8 s, 0 notes)
+   and for interactions in every batch.
 
 ## 8. Tests (host)
 

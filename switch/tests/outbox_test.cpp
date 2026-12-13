@@ -80,6 +80,19 @@ int main()
     assert(alone.fromCurators == 0 && alone.overCap == 0);
     std::printf("outbox: no curator relays changes nothing\n");
 
+    // A relay that keeps metadata and not notes is named, with or without a slash
+    // and in any letter case. Every other relay is a note relay.
+    assert(outbox::metadataOnly("wss://purplepag.es"));
+    assert(outbox::metadataOnly("WSS://PurplePag.ES/"));
+    assert(outbox::metadataOnly("wss://directory.yabu.me/"));
+    assert(outbox::metadataOnly("wss://indexer.coracle.social"));
+    assert(outbox::metadataOnly("wss://user.kindpag.es"));
+    assert(!outbox::metadataOnly("wss://relay.damus.io"));
+    assert(!outbox::metadataOnly("wss://nos.lol"));
+    assert(!outbox::metadataOnly("ws://purplepag.es"));
+    assert(!outbox::metadataOnly(""));
+    std::printf("outbox: the metadata relays are known by name\n");
+
     std::printf("outbox_test: all checks passed\n");
     return 0;
 }

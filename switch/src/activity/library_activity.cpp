@@ -1000,9 +1000,31 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
         curatorRelays.insert(curatorRelays.end(), lists->second.begin(), lists->second.end());
     }
 
+    // A relay that keeps metadata and not notes gives no film note, like or zap, so
+    // it stays out of the note and social lists. That holds for our list and for
+    // one that a curator names in their own kind 10002: a request to it would only
+    // cost a socket and wait for an answer that never comes.
+    std::vector<std::string> noteRelays;
+    for (const auto& url : relays) {
+        if (outbox::metadataOnly(url)) {
+            MA_LOG("relays: %s keeps metadata only, left out", url.c_str());
+            continue;
+        }
+        noteRelays.push_back(url);
+    }
+    std::vector<std::string> curatorNoteRelays;
+    for (const auto& url : curatorRelays) {
+        if (outbox::metadataOnly(url))
+            continue;
+        curatorNoteRelays.push_back(url);
+    }
+    if (curatorNoteRelays.size() != curatorRelays.size())
+        MA_LOG("relays: %zu from curators keep metadata only, left out",
+            curatorRelays.size() - curatorNoteRelays.size());
+
     // Our relays first, then the curators', and twelve in all, so one start does
     // not walk twenty sockets.
-    const outbox::Merged plan = outbox::merge(relays, curatorRelays, 12);
+    const outbox::Merged plan = outbox::merge(noteRelays, curatorNoteRelays, 12);
     MA_LOG("relays: %d ours, %d from curators, %d over the cap left out", plan.ours,
         plan.fromCurators, plan.overCap);
     MA_LOG("relays: %zu in the check, %d in a wait from an earlier try", plan.relays.size(),

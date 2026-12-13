@@ -36,6 +36,34 @@ std::string cleanRelay(const std::string& url)
     return out;
 }
 
+bool metadataOnly(const std::string& url)
+{
+    // The profile and relay-list relays that the clients agree on. They are asked
+    // for kinds 0 and 10002, and for nothing else.
+    static const char* kRelays[] = {
+        "wss://purplepag.es",
+        "wss://directory.yabu.me",
+        "wss://indexer.coracle.social",
+        "wss://user.kindpag.es",
+    };
+
+    // A relay list can write the scheme in capitals, and cleanRelay() wants it in
+    // small letters, so the whole url goes down first.
+    std::string lower = url;
+    for (auto& c : lower)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    const std::string clean = cleanRelay(lower);
+    if (clean.empty())
+        return false;
+
+    for (const char* relay : kRelays) {
+        if (clean == relay)
+            return true;
+    }
+    return false;
+}
+
 std::vector<std::string> writeRelays(const std::vector<std::vector<std::string>>& tags)
 {
     std::vector<std::string> relays;

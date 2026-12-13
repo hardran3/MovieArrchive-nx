@@ -23,6 +23,12 @@ std::string cleanRelay(const std::string& url);
 // Doubles and unusable urls are dropped, so the caller can use the answer as it is.
 std::vector<std::string> writeRelays(const std::vector<std::vector<std::string>>& tags);
 
+// True for a relay that keeps metadata and not notes: a profile (kind 0) or a relay
+// list (kind 10002) is found there, but a film note, a like or a zap is not. Such a
+// relay stays out of the note and social lists, even when a curator names it in
+// their own kind 10002.
+bool metadataOnly(const std::string& url);
+
 // Ours first, then the curators' relays, without doubles, and at most `cap` in
 // total. Ours are never left out: a viewer who lists twenty relays means it, and
 // the cap exists for what the curators bring.
