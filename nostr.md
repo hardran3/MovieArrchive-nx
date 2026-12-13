@@ -180,8 +180,14 @@ Each one builds and can be checked on the console alone. One commit each.
    line: `config: loaded 5 relays (5 on), 4 curators (4 on), 0 outbox lists`. The card check, once the
    `.nro` runs: `config.json` appears under `sdmc:/switch/MovieArchive/`, and the log names what it
    loaded.
-2. **The relay list on Settings**: rows, `A` on/off, `X` remove with a confirm, `LB` reset, and a line
-   that shows how many relays are on. The worker uses the config list.
+2. **The relay list on Settings. DONE (2026-12-13).** One row for each relay on
+   `brls::ScrollingFrame`, with `On` or `Off` and the count beside the title. `A` turns a relay on or
+   off, `X` removes it after a question, `LB` puts the five defaults back after a question, `RB` reads
+   `config.json` again (no keyboard needed for an edit over FTP), and `B` goes back. Each change is
+   written at once; a failed write says so on the screen and in the red box (`Kind::Config`). The
+   remove runs from the dialog, so the row that answered `X` is never deleted inside its own handler.
+   The worker reads the file at the next start, and the screen says so. The card check: start once,
+   then turn a relay off and look at `config.json` over FTP and at the log line on the next start.
 3. **The curator list on Settings**: the same, plus the name from the profiles when there is one, and
    `Reset the curators`.
 4. **Outbox**: the kind `10002` step, the cache, the cap and the log lines. Check: a curator whose

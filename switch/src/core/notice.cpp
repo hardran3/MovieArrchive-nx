@@ -8,7 +8,7 @@ namespace {
 
 // The worker thread writes here and the draw thread reads, so one lock.
 std::mutex gMutex;
-std::array<std::string, 4> gText;  // one per Kind
+std::array<std::string, 5> gText;  // one per Kind
 
 }  // namespace
 

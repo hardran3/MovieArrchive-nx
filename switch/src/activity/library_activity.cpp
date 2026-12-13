@@ -820,18 +820,24 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     const config::Loaded loaded = config::load(config::defaultPath());
     if (loaded.fromFile) {
         MA_LOG("config: loaded %s", config::describe(loaded.config).c_str());
+        notice::ok(notice::Kind::Config);
     } else if (!loaded.error.empty()) {
         // The file is there but cannot be used. It is not overwritten: a person
-        // may be in the middle of an edit.
+        // may be in the middle of an edit. The red box says so, because the log
+        // is on the card and nobody reads it.
         MA_LOG("config: %s not used (%s), the defaults are used", config::defaultPath(),
             loaded.error.c_str());
+        notice::fail(notice::Kind::Config, "config.json cannot be read. The defaults are used.");
     } else {
         // First start: put the defaults on the card, so they can be edited.
         std::string error;
-        if (config::save(config::defaultPath(), loaded.config, &error))
+        if (config::save(config::defaultPath(), loaded.config, &error)) {
             MA_LOG("config: no file, wrote the defaults to %s", config::defaultPath());
-        else
+            notice::ok(notice::Kind::Config);
+        } else {
             MA_LOG("config: no file, and the defaults did not save (%s)", error.c_str());
+            notice::fail(notice::Kind::Config, "config.json did not save to the card.");
+        }
     }
 
     // An empty list must not fall through to the defaults of the service: a

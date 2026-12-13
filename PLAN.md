@@ -179,7 +179,7 @@ Still open (M2b): title search with the on-screen keyboard, `movies.json` on the
 
 **M3 Playback. DONE.** Proven on the console: a film plays with picture and sound, the overlay shows the title, the bar and the time, and `B` closes it. A YouTube note plays the same way. The notes carry a direct link, so the `archive.org/metadata` step of the first plan was not needed and `ArchiveOrg::resolve()` was never written. The video path is sections 10 and 11; the overlay is section 12.
 
-**M4 Settings. STARTED (2026-12-13), plan in `nostr.md`.** The screen exists: `activity/settings_activity.{hpp,cpp}` shows the version, the build date and time, and the card folder, and Home opens it with `Y` or with a tap on the `Y Settings` hint (section 18). That is the first half of item 3 in section 2. Milestone 1 of `nostr.md` is in: `core/config` keeps the relay list and the curator list in `config.json` on the card, written through the one safe write, and the worker takes both from it. Still to come on this screen: curator list with enable toggle, add npub (text box + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
+**M4 Settings. STARTED (2026-12-13), plan in `nostr.md`.** The screen exists: `activity/settings_activity.{hpp,cpp}` shows the version, the build date and time, and the card folder, and Home opens it with `Y` or with a tap on the `Y Settings` hint (section 18). That is the first half of item 3 in section 2. Milestones 1 and 2 of `nostr.md` are in: `core/config` keeps the relay list and the curator list in `config.json` on the card, written through the one safe write; the worker takes both from it; and the relay rows are on the screen, with on/off, remove, reset and a read of the card. Still to come on this screen: curator list with enable toggle, add npub (text box + bech32 validation), remove with confirm, reset to defaults, relay list edit, cache size + clear. Same defaults as `DEFAULT_NPUBS`.
 
 **M5 Social and zaps.** Read path first (likes, zap totals already in M2). Then, only if D1 is settled: signing with secp256k1 → kind 7 reaction "🍿", LUD-16 + NIP-57 zap request, QR of the invoice, receipt subscription for the "zap confirmed" toast.
 
@@ -421,7 +421,7 @@ The small cover copies were the last direct write: `covertexture::writeSmall()` 
 
 ## 16. What failed goes on the screen (2026-12-12)
 
-The log is on the card, not on the screen, so a save that failed for days was invisible. `core/notice.{hpp,cpp}` keeps one short line for each kind of work that can fail: the places (`watchstate::flush()`), the library file (`librarycache::save()`), the refresh (`runWorker`, when no relay answered, a count that `fetchLibrary` now gives) and the covers (`CoverCache`). A line stays until the same kind of work works again, so a failure is not lost between two frames, and the log keeps the reason. Home shows the line in a small red box in the lower right, next to the hints and over the covers: it takes no room and no focus, and `tickHints()` copies the words in each tick. `tests/notice_test.cpp` checks the line, the second failure and the clear.
+The log is on the card, not on the screen, so a save that failed for days was invisible. `core/notice.{hpp,cpp}` keeps one short line for each kind of work that can fail: the places (`watchstate::flush()`), the library file (`librarycache::save()`), the refresh (`runWorker`, when no relay answered, a count that `fetchLibrary` now gives), the covers (`CoverCache`) and the settings file (`config.json`, when it cannot be read or written, `Kind::Config`). A line stays until the same kind of work works again, so a failure is not lost between two frames, and the log keeps the reason. Home shows the line in a small red box in the lower right, next to the hints and over the covers: it takes no room and no focus, and `tickHints()` copies the words in each tick. `tests/notice_test.cpp` checks the line, the second failure and the clear.
 
 A small copy that is already bad is not kept either: `decode()` reads it, sees that libjpeg cannot read it, and makes a new one from the big cover.
 
@@ -500,17 +500,29 @@ A shelf with no films is not shown, title and all: Home starts with Newest when 
 
 ## 18. The Settings screen (2026-12-13)
 
-Status: the screen exists and Home opens it with `Y`, or with a tap on the `Y Settings` hint. It has
-not been seen on a console yet.
+Status: Home opens it with `Y`, or with a tap on the `Y Settings` hint. The build stamp was seen on a
+console; the relay rows are new and have not been seen yet.
 
-`activity/settings_activity.{hpp,cpp}` draws a dark screen with one card: the version, the build date
-and time, and the card folder. `core/build_info.{hpp,cpp}` holds those three strings, so the first
-line of the log and the screen cannot disagree about which `.nro` runs. The screen takes the focus
-itself and hides the focus highlight, so `B` is the only button it needs.
+`activity/settings_activity.{hpp,cpp}` draws a dark screen with the relay list, a status line, the
+keys that work there, and the build stamp along the bottom. `core/build_info.{hpp,cpp}` holds the
+version, the date and the time, so the first line of the log and the screen cannot disagree about
+which `.nro` runs.
 
-No list is on this screen yet. The worker already reads `config.json` (section 8 and `nostr.md`), so
-the rows are the next step: the curator list, the relay list, and the cache size with a clear button.
-Each of them must say on the screen when it fails, as section 16 does for the files.
+One row for each relay, with `On` or `Off` on the right, and `5 relays, 5 on` beside the title:
+
+- `A` turns the focused relay on or off. The row changes at once and the file is written.
+- `X` removes it, after a `brls::Dialog` asks first. The remove runs from the dialog, so the row that
+  answered `X` is never deleted inside its own handler; the rows are made again after it.
+- `LB` puts the five default relays back, also after a question.
+- `RB` reads `config.json` again, so a list that was edited over FTP needs no restart.
+- `B` goes back. Every change is written at once, and a write that fails says so on the status line
+  and in the red box of Home (`Kind::Config`).
+
+The worker reads the file once, when the screen is built, so a new list is used at the next start.
+The screen says that in its status line.
+
+The curator list comes next (milestone 3 of `nostr.md`), then the cache size with a clear button. Each
+of them must say on the screen when it fails, as section 16 does for the files.
 
 The relay list, the curator list and the curator outbox relays (NIP-65) are planned in `nostr.md`,
 with the config file they need and the rule for a relay that does not answer.

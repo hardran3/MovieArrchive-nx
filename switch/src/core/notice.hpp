@@ -6,7 +6,7 @@ namespace moviearchive::notice {
 
 // One slot for each kind of work that can fail. A message stays until that kind
 // of work works again, so a failure cannot pass unseen the way a log line does.
-enum class Kind { Save, Library, Refresh, Cover };
+enum class Kind { Save, Library, Refresh, Cover, Config };
 
 // Puts `text` on the Home screen for this kind of work.
 void fail(Kind kind, const std::string& text);
