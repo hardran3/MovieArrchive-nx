@@ -36,10 +36,10 @@ In the order a viewer feels it. Each line says why and the first step.
    `edit_text_dialog.hpp`, a text box on the screen, and the app does not use it yet. The filter
    belongs in `LibraryFilter`, so `filterAndSort()` keeps one path and the host test can check it.
    First step: add the word to the filter, then a header button that opens the text box.
-3. **A provable update.** Half done: the build shows on the Settings screen (`Y` on Home), and the
-   log line and the screen take their words from the same `core/build_info`. Left: a script that
-   copies the `.nro` over FTP, asks the card for its size and prints the sha256 of both copies, so a
-   wrong file cannot pass unseen.
+3. **A provable update. DONE.** The build shows on the Settings screen (`Y` on Home), the log line
+   and the screen take their words from the same `core/build_info`, and `switch/upload.sh` copies the
+   `.nro` over FTP and reads it back from the card to compare the size and the sha256. A failed
+   connect says so at once, so the console only has to be put in FTP mode.
 4. **Tests for the failure paths.** `tests/notice_test.cpp` checks the latch, not the code that
    raises it. First step: a host test where a cover file cannot be made, and one where no relay
    answers, so the line comes from real code.
@@ -66,7 +66,11 @@ parser against captured notes, the library cache, the watch state, YouTube, the 
 the notice. A new source file must be added to the link line by hand, because CMake only globs
 `src/*.cpp`.
 
-Install: the console runs its own FTP server. This copies the file in about 3 s:
+Install: `./upload.sh [ip]`. The script copies `build_switch/MovieArchive.nro` to the console over its
+FTP server, reads the file back from the card, and prints the size and the sha256 of both. A console
+that is not in FTP mode is reported at once (one attempt, a 3 s connect timeout), so the answer is
+"put the console in FTP mode", not a wait. `SKIP_CHECK=1 ./upload.sh` skips the read back. The same
+copy by hand:
 
 ```
 curl -T build_switch/MovieArchive.nro "ftp://<ip>:5000/sdmc%3A/switch/MovieArchive/MovieArchive.nro"
