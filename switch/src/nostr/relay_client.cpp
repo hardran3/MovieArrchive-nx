@@ -151,8 +151,11 @@ ssize_t wslayRecv(wslay_event_context_ptr, uint8_t* buffer, size_t length, int, 
     if (result > 0)
         return result;
     if (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE
-        || result == MBEDTLS_ERR_SSL_TIMEOUT || result == 0)
+        || result == MBEDTLS_ERR_SSL_TIMEOUT)
         return WSLAY_ERR_WOULDBLOCK;
+    // 0 is end of file and MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY is a polite goodbye:
+    // the relay hung up. Saying "would block" here hides a dead socket for ever,
+    // which a kept socket makes worse than a fresh one.
     return WSLAY_ERR_CALLBACK_FAILURE;
 }
 
@@ -401,11 +404,11 @@ bool RelayClient::poll(int timeoutMs, const TextHandler& onText)
     const int result = wslay_event_recv(impl_->ws);
     impl_->onText = nullptr;
 
-    if (result == 0) {
-        wslay_event_send(impl_->ws);  // flush pong answers
-        return true;
-    }
-    if (result == WSLAY_ERR_WOULDBLOCK)
+    // Flush what wslay queued, a pong or a request, on every poll. A frame left in
+    // the queue is a message the relay never sees.
+    wslay_event_send(impl_->ws);
+
+    if (result == 0 || result == WSLAY_ERR_WOULDBLOCK)
         return true;
 
     lastError_ = "relay connection lost";

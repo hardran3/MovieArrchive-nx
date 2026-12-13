@@ -55,7 +55,13 @@ RelayClient* NostrService::acquire(const std::string& url, const RelayOptions& r
 {
     const auto it = pool_.find(url);
     if (it != pool_.end()) {
-        if (it->second->isConnected()) {
+        // A kept socket may be one the relay already hung up on. A zero-wait read
+        // says so now, before a request goes into it and waits for an answer that
+        // never comes.
+        bool alive = it->second->isConnected();
+        if (alive)
+            alive = it->second->poll(0, [](const std::string&) {});
+        if (alive) {
             error.clear();
             return it->second.get();
         }
@@ -93,8 +99,11 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
         int count = 0;
         bool eose = false;
         bool dead = false;
+        bool retried = false;
     };
     std::vector<Slot> slots;
+    // One id for this request, and never one that was used before on these sockets.
+    const std::string subId = "q" + std::to_string(++subCounter_);
 
     // Every relay gets the same REQ at once, like subscribeMany() in the browser:
     // the answers arrive together and a slow relay holds only itself.
@@ -114,7 +123,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             logLine(options, relayUrl + ": " + error);
             continue;
         }
-        if (!client->sendText(buildReq("q", filter))) {
+        if (!client->sendText(buildReq(subId, filter))) {
             logLine(options, relayUrl + ": cannot send REQ");
             drop(relayUrl);
             continue;
@@ -150,12 +159,34 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
         });
 
         if (!alive) {
+            // A socket that dies before it said one thing was probably hung up by
+            // the relay already: that costs the relay nothing, and one new socket
+            // gets the request.
+            const bool stale = slot.count == 0 && !slot.eose && !slot.retried;
+            const std::string why = slot.client->lastError();
+            drop(slot.url);
+            slot.client = nullptr;
+
+            if (stale && !stopped(options)) {
+                slot.retried = true;
+                std::string error;
+                RelayClient* fresh = acquire(slot.url, options.relay, error);
+                if (fresh != nullptr && fresh->sendText(buildReq(subId, filter))) {
+                    slot.client = fresh;
+                    slot.lastFrameMs = nowMs();
+                    logLine(options, slot.url + ": tried again on a new socket");
+                    return;
+                }
+                if (fresh != nullptr)
+                    drop(slot.url);
+                logLine(options, slot.url + ": " + (error.empty() ? std::string("cannot send REQ") : error));
+                return;
+            }
+
             slot.dead = true;
             if (options.health != nullptr && !stopped(options))
                 options.health->failed(slot.url, nowMs());
-            logLine(options, slot.url + ": " + slot.client->lastError());
-            drop(slot.url);
-            slot.client = nullptr;
+            logLine(options, slot.url + ": " + why);
             return;
         }
         if (sawFrame)
@@ -224,7 +255,7 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
     for (auto& slot : slots) {
         if (slot.dead || slot.client == nullptr)
             continue;
-        slot.client->sendText(buildClose("q"));
+        slot.client->sendText(buildClose(subId));
         logLine(options, slot.url + ": " + std::to_string(slot.count) + " replies");
     }
 
@@ -306,7 +337,7 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
             if (until > 0)
                 filter.until = until;
 
-            const std::string subId = "mv" + std::to_string(page);
+            const std::string subId = "mv" + std::to_string(++subCounter_);
             if (!client->sendText(buildReq(subId, filter))) {
                 logLine(options, relayUrl + ": cannot send REQ");
                 break;

@@ -305,6 +305,16 @@ Five differences from the web app, all in one build:
 Also: `until` steps back one second when a full page shares one timestamp, like the
 web app, instead of stopping.
 
+**The first run of 7c on the card found a regression: the social pass came back with
+0 interactions for all 530 films.** The kept sockets were the cause. `wslayRecv()`
+counted end of file (`0`) as "would block", so a socket that the relay had hung up on
+still looked open, and `poll()` only flushed wslay's send queue when a frame arrived,
+so a REQ could sit in the queue while the relay waited for it. Both are fixed:
+end of file is a dead socket, every poll flushes, `acquire()` reads once on a kept
+socket before a request goes into it, every REQ has its own subscription id, and a
+socket that dies before its first answer gets one new socket at no cost to the
+relay's health record.
+
 ## 8. Tests (host)
 
 - `tests/config_test.cpp`: round trip, a broken file (falls back to defaults), a missing file, an

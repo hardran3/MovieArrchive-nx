@@ -84,6 +84,9 @@ private:
     // One socket per relay for the whole run: the social pass asks the same relays
     // once per batch, and a TLS handshake each time was the slow part.
     std::map<std::string, std::unique_ptr<RelayClient>> pool_;
+    // Every REQ gets its own subscription id. A relay that sees an id twice can
+    // refuse the second one, and a kept socket asks many times.
+    int subCounter_ = 0;
 };
 
 }  // namespace moviearchive::nostr

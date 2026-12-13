@@ -37,9 +37,10 @@ apply_patch library/borealis patches/borealis-scrolling-frame-focus-row.patch \
     '    View* row = getDefaultFocus();'
 
 podman run --rm --userns=keep-id -v "$PWD:/work" -w /work "$IMG" bash -lc '
-    # main.cpp prints the build time in the log at start; rebuild it every time
-    # so that stamp always names this build.
-    touch src/main.cpp
+    # main.cpp prints the build time in the log at start, and core/build_info.cpp
+    # holds the stamp the Settings screen shows. Rebuild both every time: an object
+    # kept from an older build leaves an old date on the card.
+    touch src/main.cpp src/core/build_info.cpp
     cmake -B build_switch -DPLATFORM_SWITCH=ON -DUSE_DEKO3D=ON -DCMAKE_BUILD_TYPE=Release
     make -C build_switch MovieArchive.nro -j"$(nproc)"
 '
