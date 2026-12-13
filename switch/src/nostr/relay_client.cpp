@@ -114,6 +114,9 @@ struct RelayClient::Impl {
     bool caLoaded = false;
 
     wslay_event_context_ptr ws = nullptr;
+    // Set when wslay reported a fatal error. The manual forbids another call of
+    // wslay_event_recv() after that until the connection is closed.
+    bool wsBroken = false;
     TextHandler onText;
 
     std::string host;
@@ -144,19 +147,27 @@ struct RelayClient::Impl {
 
 namespace {
 
-ssize_t wslayRecv(wslay_event_context_ptr, uint8_t* buffer, size_t length, int, void* user)
+ssize_t wslayRecv(wslay_event_context_ptr ctx, uint8_t* buffer, size_t length, int, void* user)
 {
     auto* impl = static_cast<RelayClient::Impl*>(user);
     const int result = impl->readSome(buffer, length);
     if (result > 0)
         return result;
+
+    // The documented form (wslay tutorial and wslay_event_recv(3)): return -1 and
+    // name the reason with wslay_event_set_error(). A different number here is not
+    // "no data": wslay takes it as a fatal callback failure, queues a close frame
+    // and turns reading off for this socket for good.
     if (result == MBEDTLS_ERR_SSL_WANT_READ || result == MBEDTLS_ERR_SSL_WANT_WRITE
-        || result == MBEDTLS_ERR_SSL_TIMEOUT)
-        return WSLAY_ERR_WOULDBLOCK;
+        || result == MBEDTLS_ERR_SSL_TIMEOUT) {
+        wslay_event_set_error(ctx, WSLAY_ERR_WOULDBLOCK);
+        return -1;
+    }
+
     // 0 is end of file and MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY is a polite goodbye:
-    // the relay hung up. Saying "would block" here hides a dead socket for ever,
-    // which a kept socket makes worse than a fresh one.
-    return WSLAY_ERR_CALLBACK_FAILURE;
+    // the relay hung up. That is a failure, and the socket must not be read again.
+    wslay_event_set_error(ctx, WSLAY_ERR_CALLBACK_FAILURE);
+    return -1;
 }
 
 ssize_t wslaySend(wslay_event_context_ptr, const uint8_t* data, size_t length, int, void* user)
@@ -356,6 +367,7 @@ bool RelayClient::connect(const std::string& url, const RelayOptions& options)
     callbacks.genmask_callback = wslayGenMask;
     callbacks.on_msg_recv_callback = wslayOnMessage;
 
+    impl_->wsBroken = false;
     if (wslay_event_context_client_init(&impl_->ws, &callbacks, impl_) != 0) {
         lastError_ = "cannot start the WebSocket framing";
         impl_->ws = nullptr;
@@ -392,7 +404,7 @@ bool RelayClient::sendText(const std::string& text)
 
 bool RelayClient::poll(int timeoutMs, const TextHandler& onText)
 {
-    if (!connected_ || impl_->ws == nullptr)
+    if (!connected_ || impl_->ws == nullptr || impl_->wsBroken)
         return false;
 
     if (impl_->tls && impl_->sslReady)
@@ -411,7 +423,10 @@ bool RelayClient::poll(int timeoutMs, const TextHandler& onText)
     if (result == 0 || result == WSLAY_ERR_WOULDBLOCK)
         return true;
 
+    // A fatal error from wslay: the socket may not be read again. The owner drops
+    // it and the destructor closes it.
     lastError_ = "relay connection lost";
+    impl_->wsBroken = true;
     connected_ = false;
     return false;
 }
