@@ -3,7 +3,6 @@
 #include <json.hpp>
 
 #include <algorithm>
-#include <memory>
 #include <set>
 
 #include "core/movie_parser.hpp"
@@ -31,11 +30,57 @@ int64_t nowMs()
     return relayhealth::nowMs();
 }
 
-// How long one socket waits for its next frame on each turn of the parallel loop.
-// A zero wait was tried and is wrong: mbedtls turns it into a 1 ms read, and on
-// the console that came back with nothing while the relay was still sending. A
-// turn over six sockets costs 120 ms, which is small next to the answer.
-constexpr int kReadWaitMs = 20;
+// One relay, one fresh socket, one REQ, read until EOSE or silence, then CLOSE and
+// close the socket. This is the shape the social pass had at commit `edb9e3d`, the
+// build that found the interactions on every run; a parallel version came back with
+// nothing on the console, and the cause was never proven.
+std::vector<NostrEvent> collectFromRelay(const std::string& relayUrl, const Filter& filter,
+    const FetchOptions& options, const std::string& subId, bool& alive)
+{
+    std::vector<NostrEvent> events;
+    alive = false;
+
+    if (stopped(options))
+        return events;
+
+    RelayClient client;
+    if (!client.connect(relayUrl, options.relay)) {
+        logLine(options, relayUrl + ": " + client.lastError());
+        return events;
+    }
+    alive = true;
+
+    if (!client.sendText(buildReq(subId, filter))) {
+        logLine(options, relayUrl + ": cannot send REQ");
+        client.close();
+        return events;
+    }
+
+    bool eose = false;
+    int idleMs = 0;
+    while (!eose && alive && idleMs < options.pageIdleTimeoutMs && !stopped(options)) {
+        bool sawFrame = false;
+        alive = client.poll(100, [&](const std::string& text) {
+            sawFrame = true;
+            const Frame frame = parseFrame(text);
+            if (frame.type == FrameType::Event) {
+                events.push_back(frame.event);
+            } else if (frame.type == FrameType::EndOfStoredEvents) {
+                eose = true;
+            } else if (frame.type == FrameType::Closed) {
+                logLine(options, relayUrl + ": subscription closed: " + frame.message);
+                eose = true;
+            } else if (frame.type == FrameType::Notice) {
+                logLine(options, relayUrl + ": notice: " + frame.message);
+            }
+        });
+        idleMs = sawFrame ? 0 : idleMs + 100;
+    }
+
+    client.sendText(buildClose(subId));
+    client.close();
+    return events;
+}
 
 }  // namespace
 
@@ -57,23 +102,6 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
     std::set<std::string> seenIds;
 
     const std::vector<std::string>& relays = options.relays.empty() ? defaultRelays() : options.relays;
-    // One id for this request, and never one that was used before on these sockets.
-    static int subCounter = 0;
-    const std::string subId = "q" + std::to_string(++subCounter);
-
-    struct Slot {
-        std::string url;
-        std::unique_ptr<RelayClient> client;
-        int64_t lastFrameMs = 0;
-        int count = 0;
-        bool eose = false;
-        bool dead = false;
-    };
-    std::vector<Slot> slots;
-
-    // Every relay gets the same REQ at once, like subscribeMany() in the browser:
-    // the answers arrive together and a slow relay holds only itself. Each relay
-    // has its own socket, which lives for this call and no longer.
     for (const auto& relayUrl : relays) {
         if (stopped(options))
             break;
@@ -82,121 +110,21 @@ std::vector<NostrEvent> NostrService::fetchByFilter(const Filter& filter, const 
             continue;
         }
 
-        auto client = std::make_unique<RelayClient>();
-        if (!client->connect(relayUrl, options.relay)) {
-            if (options.health != nullptr)
+        bool alive = true;
+        const std::vector<NostrEvent> events = collectFromRelay(relayUrl, filter, options, "q", alive);
+        if (options.health != nullptr) {
+            if (alive)
+                options.health->ok(relayUrl);
+            else if (!stopped(options))
                 options.health->failed(relayUrl, nowMs());
-            logLine(options, relayUrl + ": " + client->lastError());
-            continue;
         }
-        if (!client->sendText(buildReq(subId, filter))) {
-            logLine(options, relayUrl + ": cannot send REQ");
-            continue;
+        for (const auto& event : events) {
+            if (seenIds.insert(event.id).second)
+                collected.push_back(event);
         }
-        if (options.health != nullptr)
-            options.health->ok(relayUrl);
-
-        Slot slot;
-        slot.url = relayUrl;
-        slot.client = std::move(client);
-        slot.lastFrameMs = nowMs();
-        slots.push_back(std::move(slot));
+        logLine(options, relayUrl + ": " + std::to_string(events.size()) + " replies");
     }
 
-    auto readSlot = [&](Slot& slot) {
-        bool sawFrame = false;
-        const bool alive = slot.client->poll(kReadWaitMs, [&](const std::string& text) {
-            sawFrame = true;
-            const Frame frame = parseFrame(text);
-            if (frame.type == FrameType::Event) {
-                if (seenIds.insert(frame.event.id).second) {
-                    collected.push_back(frame.event);
-                    slot.count++;
-                }
-            } else if (frame.type == FrameType::EndOfStoredEvents) {
-                slot.eose = true;
-            } else if (frame.type == FrameType::Closed) {
-                logLine(options, slot.url + ": subscription closed: " + frame.message);
-                slot.eose = true;
-            } else if (frame.type == FrameType::Notice) {
-                logLine(options, slot.url + ": notice: " + frame.message);
-            }
-        });
-
-        if (!alive) {
-            slot.dead = true;
-            if (options.health != nullptr && !stopped(options))
-                options.health->failed(slot.url, nowMs());
-            logLine(options, slot.url + ": " + slot.client->lastError());
-            return;
-        }
-        if (sawFrame)
-            slot.lastFrameMs = nowMs();
-    };
-
-    const int64_t startedAt = nowMs();
-    bool timedOut = false;
-
-    for (;;) {
-        if (stopped(options))
-            break;
-
-        bool anyOpen = false;
-        for (auto& slot : slots) {
-            if (slot.dead || slot.eose)
-                continue;
-            anyOpen = true;
-            readSlot(slot);
-        }
-        if (!anyOpen)
-            break;
-
-        if (nowMs() - startedAt >= options.requestTimeoutMs) {
-            timedOut = true;
-            break;
-        }
-
-        // A relay that says nothing for this long gives up on this request only.
-        for (auto& slot : slots) {
-            if (slot.dead || slot.eose)
-                continue;
-            if (nowMs() - slot.lastFrameMs >= options.pageIdleTimeoutMs)
-                slot.eose = true;
-        }
-    }
-
-    if (timedOut) {
-        for (auto& slot : slots) {
-            if (!slot.dead && !slot.eose)
-                logLine(options, slot.url + ": request timeout");
-        }
-    }
-
-    // A late reply is a reply: keep reading for a moment after the first EOSE, all
-    // relays together. This is the linger of the browser app.
-    if (options.lingerMs > 0 && !stopped(options)) {
-        const int64_t lingerStart = nowMs();
-        while (nowMs() - lingerStart < options.lingerMs) {
-            bool anyAlive = false;
-            for (auto& slot : slots) {
-                if (slot.dead)
-                    continue;
-                anyAlive = true;
-                readSlot(slot);
-            }
-            if (!anyAlive)
-                break;
-        }
-    }
-
-    for (auto& slot : slots) {
-        if (slot.dead)
-            continue;
-        slot.client->sendText(buildClose(subId));
-        logLine(options, slot.url + ": " + std::to_string(slot.count) + " replies");
-    }
-
-    // The sockets close here, with their own destructors, while they are warm.
     return collected;
 }
 

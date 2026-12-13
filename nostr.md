@@ -289,13 +289,16 @@ Five differences from the web app, all in one build:
    card and taken out again (see the paragraph below the list). `fetchByFilter()` opens
    one socket per relay, asks all of them at once, and closes them at the end of the
    call, so a relay's silence never outlives the request.
-3. **All relays at once in `fetchByFilter()`.** One REQ to every relay, then read
-   every socket until EOSE, the idle limit or `requestTimeoutMs` (15 s). A slow relay
-   holds only itself. `lingerMs` (1000 for the social pass) keeps reading after the
-   first EOSE, and the batch is 25 ids instead of 50. Each socket gets a real wait of
-   20 ms (`kReadWaitMs`) on its turn: a zero poll becomes a 1 ms read in mbedtls, and
-   on the console that came back empty. The social pass allows 15 s of silence and
-   25 s per request, the numbers of the other app, because 25 ids is a big answer.
+3. **The social pass is back to the shape of `edb9e3d`.** `fetchByFilter()` asks one
+   relay at a time, each on a fresh socket that is opened for its turn and closed
+   before the next relay starts: REQ with sub id `q`, 50 ids, read with `poll(100)`
+   until EOSE or 4 s of silence, then CLOSE. No linger, no request limit. That build
+   found 183, 200 and 222 interactions per batch and 483 movies with interactions on
+   every run. The parallel rewrite in `e450183` (six sockets at once, 25 ids, 15 s of
+   silence, a 25 s request limit, a 1 s linger) came back with 0 on the console, and
+   no single cause was proven: the same request from this computer still gets events.
+   So the shape that worked goes back first, and any change after it is one at a time,
+   with the log read before the next one.
 4. **The handshake sends `Origin: https://moviearchive.local`.** A test from the
    computer with and without it: `nos.lol` answered `101` both ways, and
    `relay.damus.io` and `relay.primal.net` answered a normal `200` page both ways. So

@@ -32,7 +32,6 @@ struct FetchOptions {
     int maxPages = 50;                    // stops long histories
     int pageIdleTimeoutMs = 6000;         // give up on a page after this much silence
     int requestTimeoutMs = 15000;         // hard limit for one request, REQ to CLOSE
-    int lingerMs = 0;                     // extra read after EOSE, for a late reply
     std::function<bool()> isCancelled;    // checked between relays, pages and batches
     std::function<void(const std::string&)> log;
     // When set, a relay that does not answer is skipped until its wait runs out,
@@ -65,12 +64,10 @@ public:
     std::vector<NostrEvent> fetchNotes(const std::vector<std::string>& authors, const std::vector<int>& kinds,
         int64_t since, const FetchOptions& options, int* relaysAnswered = nullptr);
 
-    // One REQ per relay for this filter, all relays at once, de-duplicated by id.
-    // No paging. This is the shape the browser pool has: every relay gets the same
-    // filter, the answers arrive together, and a slow relay holds only itself.
-    // Each relay gets its own socket, opened for this call and closed at its end:
-    // a kept socket goes silent after one subscription on these relays, and its
-    // close can block for half a minute.
+    // One REQ per relay for this filter, one relay after another, each on a fresh
+    // socket that is closed before the next relay starts. No paging. This is the
+    // shape of the social pass at commit `edb9e3d`, which found the interactions on
+    // every run; the parallel version of it came back empty on the console.
     std::vector<NostrEvent> fetchByFilter(const Filter& filter, const FetchOptions& options);
 
     // Likes and zaps for these event ids, in batches so relays do not choke.
