@@ -14,6 +14,15 @@ const std::vector<std::string>& defaultRelays()
     return relays;
 }
 
+const std::vector<std::string>& defaultMetadataRelays()
+{
+    static const std::vector<std::string> relays = {
+        "wss://purplepag.es",
+        "wss://directory.yabu.me",
+    };
+    return relays;
+}
+
 const std::vector<std::string>& defaultNpubs()
 {
     static const std::vector<std::string> npubs = {

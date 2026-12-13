@@ -31,6 +31,10 @@ struct Config {
     std::vector<Relay> relays;
     std::vector<Curator> curators;
     std::vector<Outbox> outbox;
+    // The relays that keep metadata and not notes: kind 0 profiles and kind 10002
+    // relay lists. They are asked for those two kinds only, because a note relay
+    // often has no profile of a curator who never wrote there.
+    std::vector<Relay> metadata;
 };
 
 // What the file gave. `fromFile` is false when the file is missing or broken;
@@ -60,11 +64,13 @@ bool save(const std::string& path, const Config& config, std::string* error);
 // The worker's view: the entries that are on, in file order.
 std::vector<std::string> relayUrls(const Config& config);
 std::vector<std::string> curatorNpubs(const Config& config);
+std::vector<std::string> metadataUrls(const Config& config);
 
 int countRelaysOn(const Config& config);
 int countCuratorsOn(const Config& config);
 
-// One line for the log: "5 relays (5 on), 4 curators (4 on), 0 outbox lists".
+// One line for the log: "5 relays (5 on), 4 curators (4 on), 0 outbox lists, 2
+// metadata relays".
 std::string describe(const Config& config);
 
 // Drops an empty entry and a second copy of the same url or npub, so the code

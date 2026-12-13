@@ -95,7 +95,13 @@ int main()
     assert(npubs[0] == "npub1bbb");
     assert(config::countRelaysOn(again.config) == 1);
     assert(config::countCuratorsOn(again.config) == 1);
-    assert(config::describe(again.config) == "2 relays (1 on), 2 curators (1 on), 1 outbox lists");
+    assert(config::describe(again.config)
+        == "2 relays (1 on), 2 curators (1 on), 1 outbox lists, 2 metadata relays");
+    // The metadata relays come with the defaults, and a file from before them
+    // still gets them.
+    assert(again.config.metadata.size() == 2);
+    assert(again.config.metadata[0].url == "wss://purplepag.es");
+    assert(config::metadataUrls(again.config).size() == 2);
     std::printf("config: the switches choose what the worker gets\n");
 
     // A hand-written file: no "on", a second copy of one relay, an empty url and

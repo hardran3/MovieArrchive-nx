@@ -890,6 +890,12 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
 
     nostr::NostrService service;
 
+    // The profiles and the relay lists are kept on relays that hold metadata and
+    // not notes, so those come first for kind 0 and kind 10002. They are never
+    // asked for kind 1: a metadata relay has no film notes to give.
+    const outbox::Merged metaPlan = outbox::merge(config::metadataUrls(loaded.config), relays, 0);
+    MA_LOG("metadata: %zu relays for kinds 0 and 10002", metaPlan.relays.size());
+
     // Each curator's own write relays (kind 10002, NIP-65) join the list, so a
     // note that sits on the curator's home relay is found. The answer is kept for
     // a week, so a normal start opens no extra connection.
@@ -912,6 +918,7 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
     if (outboxStale && !state->cancelled) {
         MA_LOG("outbox: asking for the relay lists of %zu curators", pubkeys.size());
         nostr::FetchOptions listOptions = options;
+        listOptions.relays = metaPlan.relays;
         const auto events = service.fetchNotes(pubkeys, { 10002 }, 0, listOptions);
 
         // One list for each curator, the newest one when a relay sends two.
@@ -991,9 +998,24 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
         fullRefresh ? "full refresh" : "new notes only",
         librarycache::describeAge(state->cached.savedAt, now).c_str(), static_cast<long long>(since));
 
+    // The profiles live on the metadata relays, so they are asked for there before
+    // the notes. The library keeps them even when the note relays have none.
+    std::map<std::string, std::string> profiles;
+    if (!metaPlan.relays.empty() && !state->cancelled) {
+        MA_STEP("worker: profiles");
+        nostr::FetchOptions profileOptions = options;
+        profileOptions.relays = metaPlan.relays;
+        for (const auto& event : service.fetchNotes(pubkeys, { 0 }, 0, profileOptions)) {
+            if (event.kind == 0 && !event.content.empty())
+                profiles[event.pubkey] = event.content;
+        }
+        MA_LOG("profiles: %zu of %zu curators have one", profiles.size(), pubkeys.size());
+    }
+
     MA_STEP("worker: library fetch");
     int relaysAnswered = 0;
-    const nostr::Library fetched = service.fetchLibrary(pubkeys, since, options, &relaysAnswered);
+    const nostr::Library fetched = service.fetchLibrary(pubkeys, since, options, &relaysAnswered,
+        &profiles);
     MA_LOG("library: %zu notes from the network, %d relays answered, %zu profiles, %zu curators",
         fetched.movies.size(), relaysAnswered, fetched.profiles.size(), pubkeys.size());
 

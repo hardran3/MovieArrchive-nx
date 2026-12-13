@@ -70,6 +70,10 @@ Config defaults()
         config.relays.push_back(Relay { url, true });
     for (const auto& npub : nostr::defaultNpubs())
         config.curators.push_back(Curator { npub, true, {} });
+    // The two relays that keep metadata: a profile and a relay list are found
+    // there when the curator never wrote the note on a note relay.
+    for (const auto& url : nostr::defaultMetadataRelays())
+        config.metadata.push_back(Relay { url, true });
     return config;
 }
 
@@ -86,6 +90,18 @@ void tidy(Config& config)
         relays.push_back(std::move(relay));
     }
     config.relays = std::move(relays);
+
+    std::vector<std::string> seenMetadata;
+    std::vector<Relay> metadata;
+    for (auto& relay : config.metadata) {
+        if (relay.url.empty())
+            continue;
+        if (std::find(seenMetadata.begin(), seenMetadata.end(), relay.url) != seenMetadata.end())
+            continue;
+        seenMetadata.push_back(relay.url);
+        metadata.push_back(std::move(relay));
+    }
+    config.metadata = std::move(metadata);
 
     std::vector<std::string> seenCurators;
     std::vector<Curator> curators;
@@ -127,6 +143,9 @@ Loaded load(const std::string& path)
     }
 
     Config config;
+    // A file from before the metadata relays existed still gets them.
+    config.metadata = defaults().metadata;
+
     auto relays = j.find("relays");
     if (relays == j.end() || !relays->is_array()) {
         out.error = "the file has no relay list";
@@ -152,6 +171,23 @@ Loaded load(const std::string& path)
             curator.name = stringField(entry, "name");
             config.curators.push_back(std::move(curator));
         }
+    }
+
+    auto metadata = j.find("metadata");
+    if (metadata != j.end() && metadata->is_array()) {
+        config.metadata.clear();
+        for (const auto& entry : *metadata) {
+            if (!entry.is_object())
+                continue;
+            Relay relay;
+            relay.url = stringField(entry, "url");
+            relay.on = boolField(entry, "on", true);
+            config.metadata.push_back(std::move(relay));
+        }
+        // An empty list reads as "none named", not "use none": the defaults come
+        // back, as they do for the relay list.
+        if (config.metadata.empty())
+            config.metadata = defaults().metadata;
     }
 
     auto outbox = j.find("outbox");
@@ -205,6 +241,11 @@ bool save(const std::string& path, const Config& config, std::string* error)
         outbox.push_back(outboxToJson(lists));
     j["outbox"] = std::move(outbox);
 
+    Json metadata = Json::array();
+    for (const auto& relay : config.metadata)
+        metadata.push_back(relayToJson(relay));
+    j["metadata"] = std::move(metadata);
+
     // Two spaces of indent, so the file can be read and edited over FTP.
     std::string reason;
     if (!safewrite::writeText(path, j.dump(2) + "\n", &reason)) {
@@ -222,6 +263,17 @@ std::vector<std::string> relayUrls(const Config& config)
     std::vector<std::string> urls;
     urls.reserve(config.relays.size());
     for (const auto& relay : config.relays) {
+        if (relay.on)
+            urls.push_back(relay.url);
+    }
+    return urls;
+}
+
+std::vector<std::string> metadataUrls(const Config& config)
+{
+    std::vector<std::string> urls;
+    urls.reserve(config.metadata.size());
+    for (const auto& relay : config.metadata) {
         if (relay.on)
             urls.push_back(relay.url);
     }
@@ -256,7 +308,7 @@ std::string describe(const Config& config)
     return std::to_string(config.relays.size()) + " relays (" + std::to_string(countRelaysOn(config))
         + " on), " + std::to_string(config.curators.size()) + " curators ("
         + std::to_string(countCuratorsOn(config)) + " on), " + std::to_string(config.outbox.size())
-        + " outbox lists";
+        + " outbox lists, " + std::to_string(config.metadata.size()) + " metadata relays";
 }
 
 }  // namespace moviearchive::config

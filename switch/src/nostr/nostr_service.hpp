@@ -32,9 +32,12 @@ class NostrService {
 public:
     // Reads kind 1 and kind 0 notes for these curator pubkeys (hex, not npub).
     // `relaysAnswered` counts the relays that connected, so a caller can tell a
-    // refresh that reached nobody from one that found no new notes.
+    // refresh that reached nobody from one that found no new notes. `knownProfiles`
+    // is a profile list the caller already has, for example from the metadata
+    // relays; a profile that the note relays send wins over it.
     Library fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since = 0,
-        const FetchOptions& options = FetchOptions(), int* relaysAnswered = nullptr);
+        const FetchOptions& options = FetchOptions(), int* relaysAnswered = nullptr,
+        const std::map<std::string, std::string>* knownProfiles = nullptr);
 
     // Any kinds for these authors, paged with until/since and de-duplicated by id.
     std::vector<NostrEvent> fetchNotes(const std::vector<std::string>& authors, const std::vector<int>& kinds,

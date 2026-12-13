@@ -228,9 +228,12 @@ std::vector<NostrEvent> NostrService::fetchNotes(const std::vector<std::string>&
 }
 
 Library NostrService::fetchLibrary(const std::vector<std::string>& curatorPubkeys, int64_t since,
-    const FetchOptions& options, int* relaysAnswered)
+    const FetchOptions& options, int* relaysAnswered,
+    const std::map<std::string, std::string>* knownProfiles)
 {
     Library library;
+    if (knownProfiles != nullptr)
+        library.profiles = *knownProfiles;
     if (curatorPubkeys.empty()) {
         logLine(options, "no curators configured");
         return library;
