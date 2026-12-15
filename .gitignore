@@ -5,6 +5,7 @@
 # Build output
 switch/build_switch/
 switch/build/
+switch/tests/build/
 
 # Dependencies, all cloned by switch/build-mpv.sh or CMake
 switch/library/borealis/
@@ -17,6 +18,12 @@ switch/third_party/*.log
 # Web app output (movie-archive/.gitignore also covers these)
 movie-archive/node_modules/
 movie-archive/dist/
+
+# Local scratch files
+kept_socket_test.py
+*.swp
+*.swo
+.DS_Store
 
 # Never commit logs or keys
 *.log

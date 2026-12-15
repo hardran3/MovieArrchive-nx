@@ -22,3 +22,16 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local debug scripts and data dumps (not part of the app)
+src.zip
+raw_contents.json
+debug_*.json
+debug_*.ts
+debug_*.mjs
+repro_*.ts
+test-*.ts
+verify_check.mjs
+fetch_sample.mjs
+find_2010_url.mjs
+mobile-icon-preview.html
