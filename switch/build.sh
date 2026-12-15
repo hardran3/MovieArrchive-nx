@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build MovieArchive.nro with the official devkitPro Switch image.
 # The devkitPro package server is blocked on this network, so the container is used.
-# The UI and the player use borealis's deko3d backend (see PLAN.md, section 10).
+# The UI and the player use borealis's deko3d backend.
 set -euo pipefail
 IMG=docker.io/devkitpro/devkita64:latest
 cd "$(dirname "$0")"

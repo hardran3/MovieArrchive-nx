@@ -2,11 +2,9 @@
 
 A film library that reads its data from nostr relays.
 
-- `switch/` holds the Nintendo Switch homebrew app. It shows the films, their
-  details, notes, likes and zaps. It plays a film with mpv and its YouTube notes
-  too. The screens use borealis and deko3d.
-- `movie-archive/` holds the original web app (React + Vite). The Switch app is
-  a port of it.
+`switch/` holds the Nintendo Switch homebrew app. It shows the films, their
+details, notes, likes and zaps. It plays a film with mpv and its YouTube notes
+too. The screens use borealis and deko3d.
 
 ## Folders
 
@@ -16,8 +14,6 @@ A film library that reads its data from nostr relays.
 | `switch/tests/` | host tests for the logic that does not need a Switch |
 | `switch/resources/` | icon, fonts, hint icons, CA certs |
 | `switch/patches/` | small patches the build applies to borealis |
-| `PLAN.md` | the state of the port and why the code is the way it is |
-| `nostr.md` | the nostr and relay plan, with what we measured |
 
 ## Build the Switch app
 
@@ -65,14 +61,6 @@ Put the console in FTP mode, then run:
 The script copies the `.nro` to `sdmc:/switch/MovieArchive/` and reads it back
 to check it. On the card, the app keeps its data in the same folder:
 `library.json`, `state.json`, `config.json`, `covers/` and `moviearchive.log`.
-
-## Web app
-
-```sh
-cd movie-archive
-npm install
-npm run dev      # or: npm run build
-```
 
 ## Notes
 

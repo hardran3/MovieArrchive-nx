@@ -837,7 +837,7 @@ void LibraryActivity::runWorker(const std::shared_ptr<LoadState>& state)
 {
     // The relays and the curators come from the card. `config.json` holds the
     // defaults on the first start, and it can be edited over FTP; the Settings
-    // screen for the same lists is milestone 2 of nostr.md.
+    // screen for the same lists is the next step.
     MA_STEP("worker: config");
     const config::Loaded loaded = config::load(config::defaultPath());
     if (loaded.fromFile) {

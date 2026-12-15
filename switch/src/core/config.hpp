@@ -20,7 +20,7 @@ struct Curator {
 };
 
 // What one curator said in kind 10002. Kept for a week, so a normal start opens
-// no extra connection (plan: nostr.md, section 5).
+// no extra connection.
 struct Outbox {
     std::string pubkey;  // hex, not npub
     std::vector<std::string> relays;

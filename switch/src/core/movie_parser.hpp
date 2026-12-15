@@ -8,7 +8,7 @@
 
 namespace moviearchive {
 
-// Same rules as parseMovieNote() in movie-archive/src/services/nostr.ts.
+// Same rules as parseMovieNote() in the web version.
 // Returns std::nullopt when the note is not a movie note.
 std::optional<Movie> parseMovieNote(const NostrEvent& event);
 

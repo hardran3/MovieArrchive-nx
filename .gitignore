@@ -15,9 +15,10 @@ switch/third_party/mpv-build/
 switch/third_party/mpv-install/
 switch/third_party/*.log
 
-# Web app output (movie-archive/.gitignore also covers these)
-movie-archive/node_modules/
-movie-archive/dist/
+# Local only: the old web app and the working notes
+movie-archive/
+PLAN.md
+nostr.md
 
 # Local scratch files
 kept_socket_test.py
